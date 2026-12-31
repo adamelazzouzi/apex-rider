@@ -1,0 +1,140 @@
+:root {
+  --bg-main: #101418;
+  --bg-panel: #1b232b;
+  --bg-secondary: #303a43;
+  --text-primary: #f2f4f5;
+  --text-secondary: #a7b1ba;
+  --accent-racing: #ff5a36;
+  --accent-racing-hover: #ff7150;
+  --accent-tech: #77c7e8;
+  --state-success: #83c99a;
+  --state-warning: #f2b84b;
+  --border-hairline: rgba(242, 244, 245, 0.12);
+  --surface-overlay: rgba(16, 20, 24, 0.88);
+  --surface-hud: rgba(16, 20, 24, 0.72);
+  --font-display: 'Barlow Condensed', sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.82), 0 0 1px rgba(0, 0, 0, 0.9);
+}
+
+.apex-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.65rem 1.4rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.apex-btn:focus-visible {
+  outline: 2px solid var(--accent-tech);
+  outline-offset: 2px;
+}
+
+.apex-btn:active {
+  transform: scale(0.98);
+}
+
+.apex-btn-primary {
+  background-color: var(--accent-racing);
+  border-color: var(--accent-racing);
+  color: #101418;
+}
+
+.apex-btn-primary:hover {
+  background-color: var(--accent-racing-hover);
+  border-color: var(--accent-racing-hover);
+}
+
+.apex-btn-secondary {
+  background-color: var(--bg-panel);
+  border-color: rgba(242, 244, 245, 0.2);
+  color: var(--text-primary);
+}
+
+.apex-btn-secondary:hover {
+  background-color: var(--bg-secondary);
+}
+
+.apex-btn-danger {
+  background-color: #c93b2b;
+  border-color: #c93b2b;
+  color: #f2f4f5;
+}
+
+.apex-btn-danger:hover {
+  background-color: #de4a39;
+}
+
+.touch-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background-color: rgba(16, 20, 24, 0.62);
+  border: 1px solid rgba(242, 244, 245, 0.28);
+  color: var(--text-primary);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  transition: background-color 80ms ease, border-color 80ms ease;
+}
+
+.touch-btn[data-active='true'] {
+  background-color: rgba(255, 90, 54, 0.45);
+  border-color: var(--accent-racing);
+}
+
+.touch-btn-brake[data-active='true'] {
+  background-color: rgba(242, 184, 75, 0.42);
+  border-color: var(--state-warning);
+}

@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "APEX RIDER",
+  "description": "Juego de carreras de motos en 3D para navegador con conducción simcade, 7 rivales y un circuito de pruebas completo.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
