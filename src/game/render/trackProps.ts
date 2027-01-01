@@ -4,6 +4,7 @@ import { GAME_CONFIG } from '../core/config';
 import type { TrackData } from '../core/types';
 import { sampleTrackAtS, tangentToYaw, wrapS } from '../track/spline';
 import { buildThemeScenery } from './sceneryLandmarks';
+import type { ProceduralTextureSet } from './textures';
 
 export interface StartLightsRef {
   bulbs: THREE.MeshStandardMaterial[];
@@ -130,7 +131,13 @@ function buildStartGantry(
   return { group, lights: { bulbs, setCountdownState } };
 }
 
-function buildPitGarages(track: TrackData, accentHex: string, expanded: boolean): THREE.Group {
+function buildPitGarages(
+  track: TrackData,
+  accentHex: string,
+  expanded: boolean,
+  pitFacadeTex: THREE.Texture,
+  isNight: boolean,
+): THREE.Group {
   const group = new THREE.Group();
   const sLine = sampleTrackAtS(track, wrapS(track.totalLength - 42, track.totalLength));
   const yaw = tangentToYaw(sLine.tx, sLine.tz);
@@ -138,30 +145,63 @@ function buildPitGarages(track: TrackData, accentHex: string, expanded: boolean)
   pit.position.set(sLine.x - sLine.nx * 24, 0, sLine.z - sLine.nz * 24);
   pit.rotation.y = yaw;
 
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xc5ccd3, roughness: 0.85 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x202830, roughness: 0.45, metalness: 0.45 });
+  const facadeMat = new THREE.MeshStandardMaterial({
+    map: pitFacadeTex,
+    color: isNight ? 0x9aa4b0 : 0xffffff,
+    emissive: isNight ? new THREE.Color(0xffdfa8) : new THREE.Color(0x000000),
+    ...(isNight ? { emissiveMap: pitFacadeTex } : {}),
+    emissiveIntensity: isNight ? 0.42 : 0,
+    roughness: 0.72,
+    metalness: 0.14,
+  });
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x5c646e : 0xc5ccd3,
+    roughness: 0.85,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x202830,
+    emissive: isNight ? new THREE.Color(0x6c8ca8) : new THREE.Color(0x000000),
+    emissiveIntensity: isNight ? 0.5 : 0,
+    roughness: 0.42,
+    metalness: 0.48,
+  });
   const len = expanded ? 86 : 56;
-  const height = expanded ? 6.4 : 4.6;
+  const height = expanded ? 6.6 : 4.9;
 
-  const pitBody = new THREE.Mesh(new THREE.BoxGeometry(9.0, height, len), concreteMat);
+  const pitBody = new THREE.Mesh(
+    new THREE.BoxGeometry(9.0, height, len),
+    [facadeMat, facadeMat, concreteMat, concreteMat, concreteMat, concreteMat],
+  );
   pitBody.position.set(0, height / 2, 0);
   pitBody.castShadow = true;
   pit.add(pitBody);
 
   const pitFascia = new THREE.Mesh(
-    new THREE.BoxGeometry(9.4, 0.95, len + 1),
-    new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.4 }),
+    new THREE.BoxGeometry(9.5, 0.95, len + 1.1),
+    isNight
+      ? new THREE.MeshBasicMaterial({ color: new THREE.Color(accentHex).multiplyScalar(1.35), toneMapped: false })
+      : new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.4 }),
   );
-  pitFascia.position.set(0, height + 0.4, 0);
+  pitFascia.position.set(0, height + 0.45, 0);
   pit.add(pitFascia);
 
-  // Race control tower for Speedway & Championship events
+  // Subtle roof overhang & mechanical HVAC boxes for realistic silhouette
+  const roofUnitGeo = new THREE.BoxGeometry(2.8, 1.1, 4.2);
+  for (const uz of [-len * 0.24, len * 0.18]) {
+    const unit = new THREE.Mesh(roofUnitGeo, concreteMat);
+    unit.position.set(0, height + 1.4, uz);
+    pit.add(unit);
+  }
+
+  // Race control tower for Speedway, Night & Championship events
   if (expanded) {
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(8, 16, 12), concreteMat);
-    tower.position.set(-1.5, 8, -len * 0.42);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(8.3, 3.2, 12.2), darkMat);
-    glass.position.set(-1.5, 13.8, -len * 0.42);
-    pit.add(tower, glass);
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(8, 16.5, 12), concreteMat);
+    tower.position.set(-1.5, 8.25, -len * 0.42);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(8.35, 3.2, 12.25), darkMat);
+    glass.position.set(-1.5, 14.2, -len * 0.42);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.7, 12.8), concreteMat);
+    cap.position.set(-1.5, 16.7, -len * 0.42);
+    pit.add(tower, glass, cap);
   }
 
   group.add(pit);
@@ -210,21 +250,23 @@ function buildCornerChevrons(track: TrackData): THREE.Group {
 
 export function buildTrackProps(
   track: TrackData,
-  buildingFacade: THREE.Texture,
+  textures: ProceduralTextureSet,
   theme?: TrackTheme,
 ): { group: THREE.Group; startLights: StartLightsRef } {
   const accentHex = theme?.railAccent ?? '#FF5A36';
+  const isNight = Boolean(theme?.style === 'night');
   const group = new THREE.Group();
   group.add(buildGridBoxes(track));
   const { group: gantry, lights } = buildStartGantry(track, accentHex);
   group.add(gantry);
 
-  const isExpanded = theme?.style === 'speedway' || theme?.style === 'championship';
-  group.add(buildPitGarages(track, accentHex, isExpanded));
+  const isExpanded =
+    theme?.style === 'speedway' || theme?.style === 'championship' || theme?.style === 'night';
+  group.add(buildPitGarages(track, accentHex, isExpanded, textures.pitFacade, isNight));
   group.add(buildCornerChevrons(track));
 
   if (theme) {
-    group.add(buildThemeScenery(track, theme, buildingFacade));
+    group.add(buildThemeScenery(track, theme, textures));
   }
   return { group, startLights: lights };
 }

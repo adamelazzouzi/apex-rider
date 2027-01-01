@@ -24,6 +24,8 @@ export type TouchButtonSize = 'normal' | 'large';
 
 export type QualityMode = 'auto' | 'high' | 'low';
 
+export type CameraEffectsMode = 'full' | 'reduced';
+
 export type RaceAudioEvent =
   | 'countdown_tick'
   | 'go'
@@ -50,6 +52,7 @@ export interface GameSettings {
   musicVolume: number; // 0..1
   sfxVolume: number; // 0..1
   qualityMode: QualityMode;
+  cameraEffects: CameraEffectsMode;
 }
 
 export interface AssistProfileConfig {
@@ -260,6 +263,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   musicVolume: 0.45,
   sfxVolume: 0.85,
   qualityMode: 'auto',
+  cameraEffects: 'full',
 };
 
 export function getActiveAssistConfig(profileId: AssistProfileId): AssistProfileConfig {

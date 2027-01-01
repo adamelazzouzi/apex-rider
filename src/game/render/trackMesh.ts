@@ -3,7 +3,14 @@ import type { TrackTheme } from '../../data/seasonTypes';
 import { GAME_CONFIG } from '../core/config';
 import type { TrackData } from '../core/types';
 import { projectOntoTrack, sampleTrackAtS } from '../track/spline';
+import { buildHorizonBackdrop } from './horizonBuilders';
 import type { ProceduralTextureSet } from './textures';
+import {
+  buildBrakingSkidMarks,
+  buildCatchFences,
+  buildTireBarriers,
+  buildVolumetricKerbs,
+} from './trackDetails';
 import { buildTrackProps, type StartLightsRef } from './trackProps';
 
 function buildRibbonGeometry(
@@ -38,7 +45,6 @@ function buildRibbonGeometry(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      // Right-hand cross (b-a) x (c-a) = +right x +forward = +Y (UP)
       indices.push(a, b, c, b, d, c);
     }
   }
@@ -82,7 +88,6 @@ function buildWallGeometry(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      // (c-a) x (b-a) = +forward x +up = +right (normal +n)
       if (facingSign > 0) {
         indices.push(a, c, b, b, c, d);
       } else {
@@ -97,72 +102,6 @@ function buildWallGeometry(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   return geo;
-}
-
-function buildKerbs(track: TrackData, kerbTexture: THREE.Texture): THREE.Group {
-  const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
-    map: kerbTexture,
-    color: 0xffffff,
-    roughness: 0.65,
-    metalness: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-  });
-
-  const samples = track.samples;
-  const n = samples.length;
-  const kw = GAME_CONFIG.track.kerbWidth;
-  const hw = track.halfWidth;
-  const curvThresh = 0.0042;
-  const y = GAME_CONFIG.track.surfaceY + 0.018;
-
-  for (const side of [-1, 1]) {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-    let vertBase = 0;
-
-    for (let i = 0; i < n; i++) {
-      const s0 = samples[i];
-      const s1 = samples[(i + 1) % n];
-      const curved = Math.abs(s0.curvature) > curvThresh || Math.abs(s1.curvature) > curvThresh;
-      if (!curved) continue;
-
-      const inner = side * (hw - 0.1);
-      const outer = side * (hw + kw);
-      const lo = side < 0 ? outer : inner;
-      const ro = side < 0 ? inner : outer;
-
-      const dist0 = s0.s;
-      const dist1 = i === n - 1 ? track.totalLength : s1.s;
-
-      positions.push(
-        s0.x + s0.nx * lo, y, s0.z + s0.nz * lo,
-        s0.x + s0.nx * ro, y, s0.z + s0.nz * ro,
-        s1.x + s1.nx * lo, y, s1.z + s1.nz * lo,
-        s1.x + s1.nx * ro, y, s1.z + s1.nz * ro,
-      );
-      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-      uvs.push(0, dist0 / 3.2, 1, dist0 / 3.2, 0, dist1 / 3.2, 1, dist1 / 3.2);
-      indices.push(vertBase, vertBase + 1, vertBase + 2, vertBase + 1, vertBase + 3, vertBase + 2);
-      vertBase += 4;
-    }
-
-    if (indices.length > 0) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    }
-  }
-
-  return group;
 }
 
 export interface TrackBuildResult {
@@ -181,16 +120,22 @@ export function buildTrackScene(
   const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
   const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
 
-  // 1. Wide surrounding ground plane centered on this circuit
-  // Events 2 (valley), 3 (mountain), and 7 (coast) get gentle distant visual hills (no physics effect)
+  // 1. Wide sculpted terrain mesh extending well past the 360° horizon ring
+  const style = theme?.style;
   const hasHills =
-    theme?.style === 'valley' || theme?.style === 'mountain' || theme?.style === 'coast';
-  const groundGeo = new THREE.PlaneGeometry(2400, 2400, hasHills ? 44 : 1, hasHills ? 44 : 1);
+    style === 'valley' ||
+    style === 'mountain' ||
+    style === 'coast' ||
+    style === 'forest' ||
+    style === 'championship' ||
+    style === 'technical';
+  const groundGeo = new THREE.PlaneGeometry(3200, 3200, hasHills ? 48 : 1, hasHills ? 48 : 1);
   groundGeo.rotateX(-Math.PI / 2);
   if (hasHills) {
     const pos = groundGeo.attributes.position as THREE.BufferAttribute;
     const minClear = hw + ro + 72;
-    const hillAmp = theme?.style === 'mountain' ? 44 : theme?.style === 'coast' ? 24 : 28;
+    const hillAmp =
+      style === 'mountain' ? 48 : style === 'valley' ? 32 : style === 'championship' ? 28 : 22;
     for (let i = 0; i < pos.count; i++) {
       const wx = pos.getX(i) + cx;
       const wz = pos.getZ(i) + cz;
@@ -200,24 +145,22 @@ export function buildTrackScene(
         pos.setY(i, -0.04);
         continue;
       }
-      // On coast, keep far eastern edge sloping gently toward the sea plane
-      if (theme?.style === 'coast' && wx > track.bounds.maxX + 68) {
-        pos.setY(i, -2.6);
+      if (style === 'coast' && wx > track.bounds.maxX + 68) {
+        pos.setY(i, -3.2);
         continue;
       }
-      const blend = Math.min(1, distOut / 110);
+      const blend = Math.min(1, distOut / 120);
       const wave =
         Math.sin(wx * 0.0085 + 0.7) * Math.cos(wz * 0.0072) * 0.65 +
         Math.sin(wx * 0.017 - wz * 0.013) * 0.35;
-      const h = Math.max(0, wave + 0.55) * hillAmp * blend * blend;
-      pos.setY(i, -0.04 + h);
+      pos.setY(i, -0.04 + Math.max(0, wave + 0.55) * hillAmp * blend * blend);
     }
     groundGeo.computeVertexNormals();
   }
   const groundMat = new THREE.MeshStandardMaterial({
     map: textures.grassColor,
     color: theme ? new THREE.Color(theme.groundColor).lerp(new THREE.Color(0xffffff), 0.35) : 0xffffff,
-    roughness: 0.96,
+    roughness: theme?.wetAsphalt ? 0.78 : 0.96,
     metalness: 0.0,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
@@ -225,10 +168,12 @@ export function buildTrackScene(
   ground.receiveShadow = true;
   group.add(ground);
 
-  // 2. Gravel runoff ribbon beneath asphalt edges
+  // 2. Runoff gravel / sand trap ribbon with stone relief bump
   const runoffGeo = buildRibbonGeometry(track, -(hw + ro), hw + ro, 0.0, 14);
   const runoffMat = new THREE.MeshStandardMaterial({
     map: textures.gravelColor,
+    bumpMap: textures.gravelBump,
+    bumpScale: 0.035,
     color: theme ? new THREE.Color(theme.gravelColor).lerp(new THREE.Color(0xffffff), 0.35) : 0xffffff,
     roughness: 0.94,
     metalness: 0.0,
@@ -237,28 +182,33 @@ export function buildTrackScene(
   runoff.receiveShadow = true;
   group.add(runoff);
 
-  // 3. Main asphalt ribbon (wet glossy sheen on Event 6 Bosque húmedo)
+  // 3. Main asphalt ribbon with aggregate bump + wet mirror puddles on Event 6
   const isWet = Boolean(theme?.wetAsphalt);
   const asphaltGeo = buildRibbonGeometry(track, -hw, hw, GAME_CONFIG.track.surfaceY, 18);
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: textures.asphaltColor,
+    bumpMap: textures.asphaltBump,
+    bumpScale: isWet ? 0.014 : 0.028,
     roughnessMap: isWet ? textures.wetAsphaltRoughness : textures.asphaltRoughness,
-    color: isWet ? 0xdbe3e8 : 0xffffff,
-    roughness: isWet ? 0.36 : 0.84,
-    metalness: isWet ? 0.16 : 0.04,
+    color: isWet ? 0xadb8c4 : 0xffffff,
+    roughness: isWet ? 0.42 : 0.86,
+    metalness: isWet ? 0.22 : 0.04,
+    envMapIntensity: isWet ? 1.85 : 0.8,
   });
   const asphalt = new THREE.Mesh(asphaltGeo, asphaltMat);
   asphalt.receiveShadow = true;
   group.add(asphalt);
 
-  // 4. Red/white kerbs at corners
-  group.add(buildKerbs(track, textures.kerbColor));
+  // 4. Braking zone skid decals & volumetric 3D beveled kerbs (pianos)
+  group.add(buildBrakingSkidMarks(track, textures.skidMark));
+  group.add(buildVolumetricKerbs(track, textures.kerbColor));
 
-  // 5. Outer concrete/steel safety barriers (both sides of runoff)
+  // 5. Textured concrete/steel safety barriers + tire stacks + catch fencing
   const wallMat = new THREE.MeshStandardMaterial({
-    color: theme?.style === 'night' ? 0x626b75 : 0xbec5cc,
+    map: textures.barrierColor,
+    color: style === 'night' ? 0x626b75 : 0xffffff,
     roughness: 0.72,
-    metalness: 0.18,
+    metalness: 0.16,
   });
   const barrierOffset = hw + ro;
   const wallH = GAME_CONFIG.track.barrierHeight;
@@ -266,11 +216,10 @@ export function buildTrackScene(
   const outerWall = new THREE.Mesh(buildWallGeometry(track, barrierOffset, wallH, -1), wallMat);
   group.add(innerWall, outerWall);
 
-  // Barrier top accent rail along both walls for crisp motorsport sightlines
   const railMat = new THREE.MeshStandardMaterial({
     color: theme?.railAccent ?? '#FF5A36',
-    roughness: 0.45,
-    metalness: 0.25,
+    roughness: 0.44,
+    metalness: 0.26,
   });
   const leftCap = new THREE.Mesh(
     buildRibbonGeometry(track, -barrierOffset - 0.35, -barrierOffset + 0.35, wallH + 0.01, 20),
@@ -281,6 +230,9 @@ export function buildTrackScene(
     railMat,
   );
   group.add(leftCap, rightCap);
+
+  group.add(buildTireBarriers(track, theme?.railAccent ?? '#FF5A36'));
+  group.add(buildCatchFences(track, textures.fenceAlpha));
 
   // 6. Start/finish checkered line decal
   const s0 = sampleTrackAtS(track, 0);
@@ -299,8 +251,13 @@ export function buildTrackScene(
   lineMesh.receiveShadow = true;
   group.add(lineMesh);
 
-  // 7. Props: grid boxes, start gantry with lights, pit garages, chevrons & themed scenery
-  const { group: propsGroup, startLights } = buildTrackProps(track, textures.buildingFacade, theme);
+  // 7. 360° distant horizon backdrop (mountains, treeline belt, skyline)
+  if (theme) {
+    group.add(buildHorizonBackdrop(track, theme, textures));
+  }
+
+  // 8. Props: grid boxes, start gantry with lights, pit garages, chevrons & themed landmarks
+  const { group: propsGroup, startLights } = buildTrackProps(track, textures, theme);
   group.add(propsGroup);
 
   return { group, startLights };

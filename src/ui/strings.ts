@@ -226,6 +226,12 @@ export const STRINGS = {
       low: 'Baja',
     },
     qualityHint: 'Automática reduce reflejos, sombras, partículas, distancia y resolución si bajan los FPS.',
+    cameraEffectsLabel: 'Efectos de cámara',
+    cameraEffectsModes: {
+      full: 'Completos',
+      reduced: 'Reducidos',
+    },
+    cameraEffectsHint: 'Reducidos desactiva vibración, inclinación de cámara, destellos y desenfoque de velocidad.',
     resetProgress: 'Restablecer progreso',
     confirmResetTitle: '¿Restablecer todo el progreso?',
     confirmResetBody:

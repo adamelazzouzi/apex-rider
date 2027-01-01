@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GAME_CONFIG } from '../core/config';
-import type { CameraMode, RiderState } from '../core/types';
+import type { CameraEffectsMode, CameraMode, RiderState } from '../core/types';
 
 export class ChaseCameraController {
   private readonly currentPos = new THREE.Vector3(0, 4, 10);
@@ -11,9 +11,14 @@ export class ChaseCameraController {
   private titleAngle = 0.72;
   private shakeTrauma = 0;
   private shakePhase = 0;
+  private brakeDive = 0;
 
   public addShake(amount: number): void {
     this.shakeTrauma = Math.min(1, this.shakeTrauma + amount);
+  }
+
+  public getShakeTrauma(): number {
+    return this.shakeTrauma;
   }
 
   public resetToRider(
@@ -55,6 +60,7 @@ export class ChaseCameraController {
     camera.lookAt(this.currentLook);
     camera.updateProjectionMatrix();
     this.shakeTrauma = 0;
+    this.brakeDive = 0;
     this.initialized = true;
   }
 
@@ -131,6 +137,8 @@ export class ChaseCameraController {
     rider: RiderState,
     dt: number,
     mode: CameraMode = 'chase',
+    cameraEffects: CameraEffectsMode = 'full',
+    isBraking = false,
   ): void {
     const cfg = GAME_CONFIG.camera;
     const speedRatio = Math.min(1, rider.speed / GAME_CONFIG.bike.maxSpeed);
@@ -144,34 +152,51 @@ export class ChaseCameraController {
       return;
     }
 
-    this.shakePhase += dt * (18 + speedRatio * 24);
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.2);
+    const fullFx = cameraEffects === 'full';
+    if (fullFx) {
+      this.shakePhase += dt * (18 + speedRatio * 24);
+      this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.2);
+      const diveTarget = isBraking && speedRatio > 0.12 && !rider.recovering ? Math.min(1, speedRatio * 1.15) : 0;
+      this.brakeDive += (diveTarget - this.brakeDive) * (1 - Math.exp(-8.5 * dt));
+    } else {
+      this.shakeTrauma = 0;
+      this.brakeDive = 0;
+    }
 
     const isTank = mode === 'tank';
     let rollFactor: number;
     let targetFov: number;
 
     if (isTank) {
-      const leanLat = rider.leanAngle * 0.24;
-      const leanDrop = Math.abs(rider.leanAngle) * 0.1;
+      const leanLat = fullFx ? rider.leanAngle * 0.24 : 0;
+      const leanDrop = fullFx ? Math.abs(rider.leanAngle) * 0.1 : 0;
+      const diveDrop = this.brakeDive * cfg.brakePitchDrop * 1.1;
       this.desiredPos.set(
-        rider.x + fx * cfg.tankForwardOffset + rx * leanLat,
-        cfg.tankHeight - leanDrop,
-        rider.z + fz * cfg.tankForwardOffset + rz * leanLat,
+        rider.x + fx * (cfg.tankForwardOffset + this.brakeDive * 0.08) + rx * leanLat,
+        cfg.tankHeight - leanDrop - diveDrop,
+        rider.z + fz * (cfg.tankForwardOffset + this.brakeDive * 0.08) + rz * leanLat,
       );
       this.desiredLook.set(
-        rider.x + fx * cfg.tankLookAhead + rx * (rider.leanAngle * 0.65),
-        cfg.tankLookHeight,
-        rider.z + fz * cfg.tankLookAhead + rz * (rider.leanAngle * 0.65),
+        rider.x + fx * cfg.tankLookAhead + rx * (fullFx ? rider.leanAngle * 0.65 : 0),
+        cfg.tankLookHeight - diveDrop * 1.8,
+        rider.z + fz * cfg.tankLookAhead + rz * (fullFx ? rider.leanAngle * 0.65 : 0),
       );
       this.currentPos.copy(this.desiredPos);
       this.currentLook.copy(this.desiredLook);
-      rollFactor = cfg.tankLeanRollFactor;
-      targetFov = cfg.tankBaseFov + speedRatio * (cfg.tankMaxFov - cfg.tankBaseFov);
+      rollFactor = fullFx ? cfg.tankLeanRollFactor : 0;
+      targetFov = fullFx
+        ? cfg.tankBaseFov + speedRatio * (cfg.tankMaxFov - cfg.tankBaseFov)
+        : cfg.tankBaseFov;
     } else {
-      const dist = cfg.baseDistance + speedRatio * cfg.speedExtraDistance;
-      const height = cfg.baseHeight + speedRatio * cfg.speedExtraHeight;
-      const lateralShift = rider.leanAngle * 0.55;
+      const dist =
+        cfg.baseDistance +
+        (fullFx ? speedRatio * cfg.speedExtraDistance : 0) -
+        this.brakeDive * cfg.brakeDiveOffset;
+      const height =
+        cfg.baseHeight +
+        (fullFx ? speedRatio * cfg.speedExtraHeight : 0) -
+        this.brakeDive * cfg.brakePitchDrop;
+      const lateralShift = fullFx ? rider.leanAngle * 0.55 : 0;
 
       this.desiredPos.set(
         rider.x - fx * dist + rx * lateralShift,
@@ -180,7 +205,7 @@ export class ChaseCameraController {
       );
       this.desiredLook.set(
         rider.x + fx * cfg.lookAheadDistance,
-        cfg.lookAtHeight,
+        cfg.lookAtHeight - this.brakeDive * cfg.brakePitchDrop * 1.6,
         rider.z + fz * cfg.lookAheadDistance,
       );
 
@@ -188,18 +213,24 @@ export class ChaseCameraController {
       const lookAlpha = 1 - Math.exp(-cfg.lookDamping * dt);
       this.currentPos.lerp(this.desiredPos, posAlpha);
       this.currentLook.lerp(this.desiredLook, lookAlpha);
-      rollFactor = cfg.leanRollFactor;
-      targetFov = cfg.baseFov + speedRatio * (cfg.maxFov - cfg.baseFov);
+      rollFactor = fullFx ? cfg.leanRollFactor : 0;
+      targetFov = fullFx
+        ? cfg.baseFov + speedRatio * (cfg.maxFov - cfg.baseFov)
+        : cfg.baseFov;
     }
 
-    // Subtle high-speed vibration + lean-instability wobble + impact trauma shake
-    const speedVib = speedRatio * speedRatio * cfg.speedShakeAmount * (isTank ? 0.65 : 1);
-    const instabilityVib = rider.instabilityAmount * 0.045;
-    const traumaAmp = this.shakeTrauma * this.shakeTrauma * 0.24;
-    const totalAmp = speedVib + instabilityVib + traumaAmp;
-
-    const shakeX = Math.sin(this.shakePhase * 1.7) * totalAmp;
-    const shakeY = Math.cos(this.shakePhase * 2.3) * totalAmp * 0.85;
+    // Subtle high-speed vibration + braking micro-shudder + instability wobble + impact trauma shake
+    let shakeX = 0;
+    let shakeY = 0;
+    if (fullFx) {
+      const speedVib = speedRatio * speedRatio * cfg.speedShakeAmount * (isTank ? 0.65 : 1);
+      const brakeVib = this.brakeDive * 0.012;
+      const instabilityVib = rider.instabilityAmount * 0.045;
+      const traumaAmp = this.shakeTrauma * this.shakeTrauma * 0.24;
+      const totalAmp = speedVib + brakeVib + instabilityVib + traumaAmp;
+      shakeX = Math.sin(this.shakePhase * 1.7) * totalAmp;
+      shakeY = Math.cos(this.shakePhase * 2.3) * totalAmp * 0.85;
+    }
 
     camera.position.set(
       this.currentPos.x + rx * shakeX,
@@ -212,7 +243,9 @@ export class ChaseCameraController {
       this.currentLook.z + rz * shakeX * 0.4,
     );
 
-    camera.rotateZ(-rider.leanAngle * rollFactor);
+    if (rollFactor !== 0) {
+      camera.rotateZ(-rider.leanAngle * rollFactor);
+    }
 
     const fovAlpha = 1 - Math.exp(-6.0 * dt);
     if (Math.abs(camera.fov - targetFov) > 0.02) {

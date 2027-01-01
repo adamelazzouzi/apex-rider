@@ -6,7 +6,7 @@ Reglas fijas. Léelas antes de cambiar nada. Si este archivo contradice a `IDEA.
 
 - Sin servicios de pago, sin tarjeta y sin claves de API.
 - El juego **no usa la API de Gemini** ni ningún otro servicio en tiempo de ejecución. Sin Firebase, base de datos, login, analítica ni backend propio.
-- Todos los recursos se generan con código: modelos 3D, texturas (canvas) y sonidos (Web Audio). No se descargan ni se inventan enlaces a modelos, imágenes o audios.
+- Los recursos se generan con código (modelos 3D, texturas canvas, shaders y Web Audio) o, si la IA puede descargarlos y verificarlos directamente, se permiten recursos gratuitos con licencia CC0 comprobada guardados dentro del proyecto (nunca enlazados a webs externas) y anotados en `CREDITS.md`. No se inventan direcciones ni se da por descargado nada sin verificar; el juego no debe depender de descargas externas.
 - Dependencias solo gratuitas y de código abierto. No añadas una dependencia sin decir para qué sirve.
 
 ## 2. Tecnología
@@ -50,7 +50,7 @@ Ningún archivo debe pasar de unas 300 líneas: divide antes.
 
 **Código:** TypeScript estricto, sin `any`. Nombres de código en inglés; textos visibles en español, reunidos en `src/ui/strings.ts`. Los valores ajustables (velocidad, frenada, dificultad) van en `src/game/core/config.ts`.
 
-**Visual:** deportivo, sobrio y estilizado (formas limpias, pocos polígonos, buena luz). Sin neón ni aspecto infantil.
+**Visual:** semirrealista cinematográfico: luz dramática, materiales físicos, reflejos creíbles, profundidad atmosférica y color cuidado. Ambientes estrella: atardecer dorado y noche con focos. Sin neón ni aspecto infantil.
 
 | Uso | Color |
 |---|---|

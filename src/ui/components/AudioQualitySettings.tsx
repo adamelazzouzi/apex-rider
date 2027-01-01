@@ -1,5 +1,5 @@
 import { Volume2, VolumeX } from 'lucide-react';
-import type { GameSettings, QualityMode } from '../../game/core/types';
+import type { CameraEffectsMode, GameSettings, QualityMode } from '../../game/core/types';
 import { STRINGS } from '../strings';
 
 interface AudioQualitySettingsProps {
@@ -8,6 +8,7 @@ interface AudioQualitySettingsProps {
 }
 
 const QUALITY_ORDER: QualityMode[] = ['auto', 'high', 'low'];
+const CAMERA_FX_ORDER: CameraEffectsMode[] = ['full', 'reduced'];
 
 export function AudioQualitySettings({ settings, onUpdate }: AudioQualitySettingsProps) {
   const sliders: Array<{
@@ -93,6 +94,38 @@ export function AudioQualitySettings({ settings, onUpdate }: AudioQualitySetting
         </div>
         <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
           {STRINGS.settings.qualityHint}
+        </p>
+      </section>
+
+      <section className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+        <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+          {STRINGS.settings.cameraEffectsLabel}
+        </span>
+        <div className="grid grid-cols-2 gap-2">
+          {CAMERA_FX_ORDER.map((mode) => {
+            const selected = settings.cameraEffects === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`settings-camera-effects-${mode}`}
+                aria-pressed={selected}
+                className="py-1.5 px-2 border text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                style={{
+                  borderRadius: '4px',
+                  backgroundColor: selected ? 'rgba(119, 199, 232, 0.16)' : 'rgba(16, 20, 24, 0.6)',
+                  borderColor: selected ? 'var(--accent-tech)' : 'var(--border-hairline)',
+                  color: selected ? 'var(--accent-tech)' : 'var(--text-primary)',
+                }}
+                onClick={() => onUpdate({ cameraEffects: mode })}
+              >
+                {STRINGS.settings.cameraEffectsModes[mode]}
+              </button>
+            );
+          })}
+        </div>
+        <p className="m-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          {STRINGS.settings.cameraEffectsHint}
         </p>
       </section>
     </>

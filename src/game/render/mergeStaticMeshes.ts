@@ -80,7 +80,9 @@ export function mergeStaticMeshes(
 
     for (const oldMesh of bucket.toRemove) {
       oldMesh.parent?.remove(oldMesh);
-      oldMesh.geometry.dispose();
+      if (!oldMesh.userData.sharedGeo) {
+        oldMesh.geometry.dispose();
+      }
     }
     const combined = new THREE.Mesh(merged, mat);
     combined.castShadow = bucket.castShadow;

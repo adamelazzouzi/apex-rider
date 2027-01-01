@@ -4,20 +4,22 @@ import type { QualityMode } from '../core/types';
 export interface QualityProfile {
   tier: number; // 0 (highest) .. 5 (lowest)
   reflections: boolean;
+  postProcessing: boolean;
   shadows: boolean;
+  shadowMapSize: number;
   particles: boolean;
   drawDistanceScale: number;
   pixelRatioScale: number;
 }
 
 const PROFILES: readonly QualityProfile[] = [
-  // Order of degradation required by spec: reflections -> shadows -> particles -> draw distance -> resolution
-  { tier: 0, reflections: true, shadows: true, particles: true, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
-  { tier: 1, reflections: false, shadows: true, particles: true, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
-  { tier: 2, reflections: false, shadows: false, particles: true, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
-  { tier: 3, reflections: false, shadows: false, particles: false, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
-  { tier: 4, reflections: false, shadows: false, particles: false, drawDistanceScale: 0.65, pixelRatioScale: 1.0 },
-  { tier: 5, reflections: false, shadows: false, particles: false, drawDistanceScale: 0.58, pixelRatioScale: 0.78 },
+  // Order of degradation preserved for Phase 5 compatibility: reflections (+post) -> shadows -> particles -> draw distance -> resolution
+  { tier: 0, reflections: true, postProcessing: true, shadows: true, shadowMapSize: 2048, particles: true, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
+  { tier: 1, reflections: false, postProcessing: false, shadows: true, shadowMapSize: 1024, particles: true, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
+  { tier: 2, reflections: false, postProcessing: false, shadows: false, shadowMapSize: 0, particles: true, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
+  { tier: 3, reflections: false, postProcessing: false, shadows: false, shadowMapSize: 0, particles: false, drawDistanceScale: 1.0, pixelRatioScale: 1.0 },
+  { tier: 4, reflections: false, postProcessing: false, shadows: false, shadowMapSize: 0, particles: false, drawDistanceScale: 0.65, pixelRatioScale: 1.0 },
+  { tier: 5, reflections: false, postProcessing: false, shadows: false, shadowMapSize: 0, particles: false, drawDistanceScale: 0.58, pixelRatioScale: 0.78 },
 ];
 
 export const MAX_QUALITY_TIER = PROFILES.length - 1;

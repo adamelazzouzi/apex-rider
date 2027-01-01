@@ -25,61 +25,87 @@ export function clearOfTrack(
   return true;
 }
 
+/**
+ * Multi-tier realistic instanced trees (tapered trunks + layered conifer crowns with color variation).
+ */
 export function buildInstancedTrees(
   track: TrackData,
   palette: number[],
   targetCount: number,
-  pad = 135,
-  scaleRange: [number, number] = [0.85, 1.5],
+  pad = 155,
+  scaleRange: [number, number] = [0.85, 1.6],
   minClearExtra = 14,
 ): THREE.Group {
   const group = new THREE.Group();
-  const trunkGeo = new THREE.CylinderGeometry(0.32, 0.5, 3.4, 6);
-  const canopyGeo = new THREE.ConeGeometry(2.6, 7.8, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.95 });
+  const trunkGeo = new THREE.CylinderGeometry(0.28, 0.48, 4.0, 6);
+  const tierLowGeo = new THREE.ConeGeometry(3.3, 5.4, 7);
+  const tierMidGeo = new THREE.ConeGeometry(2.5, 4.8, 7);
+  const tierTopGeo = new THREE.ConeGeometry(1.5, 4.0, 6);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4c3a2b, roughness: 0.96 });
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
 
   const rand = makeRng(1093 + Math.round(track.totalLength) + targetCount * 7);
   const b = track.bounds;
   const sLine = sampleTrackAtS(track, wrapS(track.totalLength - 42, track.totalLength));
   const minClear = track.halfWidth + track.runoffWidth + minClearExtra;
-  const coords: Array<{ x: number; z: number; s: number; tint: THREE.Color }> = [];
+  const coords: Array<{ x: number; z: number; s: number; rot: number; tint: THREE.Color }> = [];
 
-  const maxAttempts = targetCount * 4;
-  for (let i = 0; i < maxAttempts && coords.length < targetCount; i++) {
+  for (let i = 0; i < targetCount * 4 && coords.length < targetCount; i++) {
     const x = b.minX - pad + rand() * (b.maxX - b.minX + pad * 2);
     const z = b.minZ - pad + rand() * (b.maxZ - b.minZ + pad * 2);
     if (!clearOfTrack(track, x, z, minClear, sLine.x, sLine.z, 64)) continue;
+    const baseCol = new THREE.Color(palette[Math.floor(rand() * palette.length)]);
+    baseCol.offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.09);
     coords.push({
       x,
       z,
       s: scaleRange[0] + rand() * (scaleRange[1] - scaleRange[0]),
-      tint: new THREE.Color(palette[Math.floor(rand() * palette.length)]),
+      rot: rand() * Math.PI * 2,
+      tint: baseCol,
     });
   }
-
   if (coords.length === 0) return group;
+
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, coords.length);
-  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, coords.length);
+  const low = new THREE.InstancedMesh(tierLowGeo, canopyMat, coords.length);
+  const mid = new THREE.InstancedMesh(tierMidGeo, canopyMat, coords.length);
+  const top = new THREE.InstancedMesh(tierTopGeo, canopyMat, coords.length);
   const dummy = new THREE.Object3D();
+  const cMid = new THREE.Color();
+  const cTop = new THREE.Color();
 
   coords.forEach((t, i) => {
-    dummy.position.set(t.x, 1.7 * t.s, t.z);
+    dummy.position.set(t.x, 1.9 * t.s, t.z);
     dummy.scale.set(t.s, t.s, t.s);
-    dummy.rotation.set(0, i * 1.1, 0);
+    dummy.rotation.set(0, t.rot, 0);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(t.x, 6.4 * t.s, t.z);
+    dummy.position.set(t.x, 4.9 * t.s, t.z);
     dummy.updateMatrix();
-    canopies.setMatrixAt(i, dummy.matrix);
-    canopies.setColorAt(i, t.tint);
+    low.setMatrixAt(i, dummy.matrix);
+    low.setColorAt(i, t.tint);
+
+    dummy.position.set(t.x, 7.6 * t.s, t.z);
+    dummy.rotation.set(0, t.rot + 0.5, 0);
+    dummy.updateMatrix();
+    mid.setMatrixAt(i, dummy.matrix);
+    cMid.copy(t.tint).offsetHSL(0, 0, 0.04);
+    mid.setColorAt(i, cMid);
+
+    dummy.position.set(t.x, 10.1 * t.s, t.z);
+    dummy.rotation.set(0, t.rot + 1.1, 0);
+    dummy.updateMatrix();
+    top.setMatrixAt(i, dummy.matrix);
+    cTop.copy(t.tint).offsetHSL(0, 0, 0.08);
+    top.setColorAt(i, cTop);
   });
 
-  trunks.computeBoundingSphere();
-  canopies.computeBoundingSphere();
-  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-  group.add(trunks, canopies);
+  [trunks, low, mid, top].forEach((m) => {
+    m.computeBoundingSphere();
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  });
+  group.add(trunks, low, mid, top);
   return group;
 }
 
@@ -121,7 +147,7 @@ export function buildInstancedRocks(
   track: TrackData,
   count: number,
   colorHex: number,
-  pad = 150,
+  pad = 160,
   minClearExtra = 16,
   bigCliff = false,
 ): THREE.Group {
@@ -139,7 +165,7 @@ export function buildInstancedRocks(
     const x = b.minX - pad + rand() * (b.maxX - b.minX + pad * 2);
     const z = b.minZ - pad + rand() * (b.maxZ - b.minZ + pad * 2);
     if (!clearOfTrack(track, x, z, minClear, sLine.x, sLine.z, 68)) continue;
-    const baseScale = bigCliff ? 4.5 + rand() * 8.5 : 3.2 + rand() * 7.2;
+    const baseScale = bigCliff ? 4.8 + rand() * 9.5 : 3.2 + rand() * 7.5;
     rocks.push({
       x,
       z,
@@ -147,15 +173,15 @@ export function buildInstancedRocks(
       sy: baseScale * (0.65 + rand() * 0.85),
       sz: baseScale * (0.9 + rand() * 0.5),
       ry: rand() * Math.PI * 2,
-      c: baseCol.clone().offsetHSL(0, 0, (rand() - 0.5) * 0.1),
+      c: baseCol.clone().offsetHSL(0, 0, (rand() - 0.5) * 0.14),
     });
   }
-
   if (rocks.length === 0) return group;
+
   const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
   const dummy = new THREE.Object3D();
   rocks.forEach((r, i) => {
-    dummy.position.set(r.x, r.sy * 0.52, r.z);
+    dummy.position.set(r.x, r.sy * 0.48, r.z);
     dummy.scale.set(r.sx, r.sy, r.sz);
     dummy.rotation.set(rand() * 0.3, r.ry, rand() * 0.3);
     dummy.updateMatrix();
@@ -168,32 +194,40 @@ export function buildInstancedRocks(
   return group;
 }
 
-export function buildUrbanBuildings(track: TrackData, facadeTex: THREE.Texture): THREE.Group {
+export function buildUrbanBuildings(
+  track: TrackData,
+  facadeTex: THREE.Texture,
+  isNight = false,
+): THREE.Group {
   const group = new THREE.Group();
   const geo = new THREE.BoxGeometry(1, 1, 1);
   const mat = new THREE.MeshStandardMaterial({
     map: facadeTex,
-    color: 0xd0d8df,
-    roughness: 0.78,
-    metalness: 0.14,
+    color: isNight ? 0x9ab0c4 : 0xd0d8df,
+    emissive: isNight ? new THREE.Color(0xffdba0) : new THREE.Color(0x000000),
+    ...(isNight ? { emissiveMap: facadeTex } : {}),
+    emissiveIntensity: isNight ? 0.58 : 0,
+    roughness: 0.72,
+    metalness: 0.18,
   });
   const rand = makeRng(7013 + Math.round(track.totalLength));
   const b = track.bounds;
   const sLine = sampleTrackAtS(track, wrapS(track.totalLength - 42, track.totalLength));
   const minClear = track.halfWidth + track.runoffWidth + 20;
-  const items: Array<{ x: number; z: number; w: number; h: number; d: number; ry: number }> = [];
+  const items: Array<{ x: number; z: number; w: number; h: number; d: number; ry: number; tint: THREE.Color }> = [];
 
-  for (let i = 0; i < 320 && items.length < 72; i++) {
-    const x = b.minX - 150 + rand() * (b.maxX - b.minX + 300);
-    const z = b.minZ - 150 + rand() * (b.maxZ - b.minZ + 300);
+  for (let i = 0; i < 360 && items.length < 86; i++) {
+    const x = b.minX - 165 + rand() * (b.maxX - b.minX + 330);
+    const z = b.minZ - 165 + rand() * (b.maxZ - b.minZ + 330);
     if (!clearOfTrack(track, x, z, minClear, sLine.x, sLine.z, 72)) continue;
-    const w = 14 + rand() * 18;
-    const d = 14 + rand() * 18;
-    const h = 14 + rand() * 34;
-    items.push({ x, z, w, h, d, ry: Math.floor(rand() * 4) * (Math.PI / 2) });
+    const w = 14 + rand() * 20;
+    const d = 14 + rand() * 20;
+    const h = 14 + rand() * 38;
+    const v = 0.8 + rand() * 0.35;
+    items.push({ x, z, w, h, d, ry: Math.floor(rand() * 4) * (Math.PI / 2), tint: new THREE.Color(v, v, v) });
   }
-
   if (items.length === 0) return group;
+
   const mesh = new THREE.InstancedMesh(geo, mat, items.length);
   const dummy = new THREE.Object3D();
   items.forEach((it, i) => {
@@ -202,22 +236,30 @@ export function buildUrbanBuildings(track: TrackData, facadeTex: THREE.Texture):
     dummy.rotation.set(0, it.ry, 0);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, it.tint);
   });
   mesh.computeBoundingSphere();
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   group.add(mesh);
   return group;
 }
 
 /**
- * Instanced stadium floodlight towers using emissive heads (ZERO dynamic PointLights/SpotLights).
+ * Instanced stadium floodlight towers with emissive HDR lamp heads & soft billboard halo sprites.
  */
-export function buildNightLightTowers(track: TrackData): THREE.Group {
+export function buildNightLightTowers(
+  track: TrackData,
+  glowSpriteTex?: THREE.Texture,
+): THREE.Group {
   const group = new THREE.Group();
-  const poleGeo = new THREE.CylinderGeometry(0.28, 0.42, 14, 6);
-  const armGeo = new THREE.BoxGeometry(3.4, 0.35, 0.6);
-  const headGeo = new THREE.BoxGeometry(3.2, 0.9, 0.42);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.5, metalness: 0.7 });
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xeef6ff });
+  const poleGeo = new THREE.CylinderGeometry(0.28, 0.44, 14.5, 6);
+  const armGeo = new THREE.BoxGeometry(3.6, 0.38, 0.65);
+  const headGeo = new THREE.BoxGeometry(3.4, 0.92, 0.44);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.48, metalness: 0.72 });
+  const headMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xeef6ff).multiplyScalar(2.8),
+    toneMapped: false,
+  });
 
   const out = track.halfWidth + track.runoffWidth + 5.0;
   const pts: Array<{ x: number; z: number; yaw: number }> = [];
@@ -236,21 +278,39 @@ export function buildNightLightTowers(track: TrackData): THREE.Group {
   const heads = new THREE.InstancedMesh(headGeo, headMat, pts.length);
   const dummy = new THREE.Object3D();
 
+  const spriteMat = glowSpriteTex
+    ? new THREE.SpriteMaterial({
+        map: glowSpriteTex,
+        color: 0xdceeff,
+        transparent: true,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    : null;
+
   pts.forEach((p, i) => {
-    dummy.position.set(p.x, 7.0, p.z);
+    dummy.position.set(p.x, 7.25, p.z);
     dummy.rotation.set(0, p.yaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     poles.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(p.x, 14.0, p.z);
+    dummy.position.set(p.x, 14.3, p.z);
     dummy.updateMatrix();
     arms.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(p.x, 14.2, p.z);
+    dummy.position.set(p.x, 14.5, p.z);
     dummy.rotation.set(0.32, p.yaw, 0);
     dummy.updateMatrix();
     heads.setMatrixAt(i, dummy.matrix);
+
+    if (spriteMat) {
+      const sp = new THREE.Sprite(spriteMat);
+      sp.position.set(p.x, 14.5, p.z);
+      sp.scale.set(13.5, 13.5, 1);
+      group.add(sp);
+    }
   });
   poles.computeBoundingSphere();
   arms.computeBoundingSphere();

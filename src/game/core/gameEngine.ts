@@ -1,16 +1,26 @@
 import * as THREE from 'three';
+import { getEnvironmentPreset } from '../../data/environments';
 import { getSeasonEvent } from '../../data/season';
 import { AudioEngine } from '../audio/audioEngine';
 import { ChaseCameraController } from '../camera/chaseCamera';
 import { InputManager, type TouchControlState } from '../input/inputManager';
-import { createBikeRig, syncBikeRig, type BikeRig } from '../render/bikeMesh';
+import {
+  createBikeAssetBank,
+  createBikeRig,
+  syncBikeRig,
+  type BikeAssetBank,
+  type BikeRig,
+} from '../render/bikeMesh';
 import { disposeObject3D } from '../render/dispose';
+import { FxParticles } from '../render/fxParticles';
+import { LensFlareController } from '../render/lensFlare';
 import { buildPaddockScene } from '../render/paddockScene';
+import { computeRadialBlurAmount } from '../render/postProcessing';
 import { QualityController } from '../render/qualityManager';
 import { buildRacingLineMesh } from '../render/racingLineMesh';
 import { createSceneBundle, isWebGLAvailable, type SceneBundle } from '../render/sceneManager';
-import { SprayParticles } from '../render/sprayParticles';
 import { createProceduralTextures, type ProceduralTextureSet } from '../render/textures';
+import { TireMarksPool } from '../render/tireMarks';
 import { buildTrackScene } from '../render/trackMesh';
 import type { StartLightsRef } from '../render/trackProps';
 import { shouldShowRacingLine } from '../track/racingLine';
@@ -44,13 +54,17 @@ export class GameEngine {
   private readonly cameraCtrl = new ChaseCameraController();
   private readonly audio = new AudioEngine();
   private readonly quality: QualityController;
-  private spray: SprayParticles | null = null;
+  private fx: FxParticles | null = null;
+  private tireMarks: TireMarksPool | null = null;
+  private lensFlare: LensFlareController | null = null;
+  private sparkCooldown = 0;
   private lastPlayerOnKerb = false;
   private readyReported = false;
   private contextLost = false;
 
   private sceneBundle: SceneBundle | null = null;
   private textures: ProceduralTextureSet | null = null;
+  private bikeAssets: BikeAssetBank | null = null;
   private sharedTextures = new Set<THREE.Texture>();
   private trackGroup: THREE.Group | null = null;
   private paddockGroup: THREE.Group | null = null;
@@ -126,17 +140,41 @@ export class GameEngine {
     }
     try {
       this.textures = createProceduralTextures(8);
+      this.bikeAssets = createBikeAssetBank(GAME_CONFIG.bike.wheelRadius);
+      const bt = this.bikeAssets.textures;
       this.sharedTextures = new Set([
         this.textures.asphaltColor,
+        this.textures.asphaltBump,
         this.textures.asphaltRoughness,
         this.textures.wetAsphaltRoughness,
         this.textures.kerbColor,
         this.textures.gravelColor,
+        this.textures.gravelBump,
         this.textures.grassColor,
+        this.textures.barrierColor,
+        this.textures.fenceAlpha,
+        this.textures.pitFacade,
+        this.textures.nightBuildingFacade,
         this.textures.finishLineColor,
         this.textures.contactShadow,
+        this.textures.glowSprite,
+        this.textures.lightPool,
+        this.textures.skidMark,
+        this.textures.waterNormal,
+        this.textures.garageFloorColor,
+        this.textures.garageFloorRoughness,
+        this.textures.garageBanner,
         this.textures.skyTexture,
         this.textures.buildingFacade,
+        bt.tireColor,
+        bt.tireBump,
+        bt.carbonColor,
+        bt.carbonBump,
+        bt.carbonRough,
+        bt.metalBump,
+        bt.suitBump,
+        bt.dashColor,
+        bt.lightPool,
       ]);
       this.sceneBundle = createSceneBundle(
         this.container,
@@ -156,10 +194,17 @@ export class GameEngine {
           }
         },
       );
-      this.sceneBundle.applyQuality(this.quality.getProfile());
-      this.spray = new SprayParticles();
-      this.spray.setEnabled(this.quality.getProfile().particles);
-      this.sceneBundle.scene.add(this.spray.points);
+      const qProfile = this.quality.getProfile();
+      this.sceneBundle.applyQuality(qProfile);
+      this.fx = new FxParticles();
+      this.fx.setEnabled(qProfile.particles);
+      this.sceneBundle.scene.add(this.fx.group);
+      this.tireMarks = new TireMarksPool();
+      this.tireMarks.setEnabled(qProfile.particles);
+      this.sceneBundle.scene.add(this.tireMarks.mesh);
+      this.lensFlare = new LensFlareController();
+      this.lensFlare.setEnabled(qProfile.reflections && this.settings.cameraEffects === 'full');
+      this.sceneBundle.scene.add(this.lensFlare.group);
     } catch {
       this.callbacks.onWebGLError();
       return false;
@@ -219,13 +264,25 @@ export class GameEngine {
     document.removeEventListener('visibilitychange', this.handleVisibilityOrBlur);
     this.input.detach();
     this.audio.dispose();
-    if (this.spray) {
-      this.sceneBundle?.scene.remove(this.spray.points);
-      this.spray.dispose();
-      this.spray = null;
+    if (this.fx) {
+      this.sceneBundle?.scene.remove(this.fx.group);
+      this.fx.dispose();
+      this.fx = null;
+    }
+    if (this.tireMarks) {
+      this.sceneBundle?.scene.remove(this.tireMarks.mesh);
+      this.tireMarks.dispose();
+      this.tireMarks = null;
+    }
+    if (this.lensFlare) {
+      this.sceneBundle?.scene.remove(this.lensFlare.group);
+      this.lensFlare.dispose();
+      this.lensFlare = null;
     }
     this.clearTrackScene();
     this.clearStudioScene();
+    this.bikeAssets?.dispose();
+    this.bikeAssets = null;
     this.textures?.dispose();
     this.sceneBundle?.dispose();
     this.textures = null;
@@ -234,6 +291,7 @@ export class GameEngine {
 
   private clearTrackScene(): void {
     if (!this.sceneBundle) return;
+    this.lensFlare?.clearOccluders();
     if (this.trackGroup) {
       this.sceneBundle.scene.remove(this.trackGroup);
       disposeObject3D(this.trackGroup, this.sharedTextures);
@@ -275,15 +333,21 @@ export class GameEngine {
     this.sceneBundle.setStudioLighting();
 
     if (!this.paddockGroup) {
-      this.paddockGroup = buildPaddockScene();
+      this.paddockGroup = buildPaddockScene(this.textures);
       this.sceneBundle.scene.add(this.paddockGroup);
     }
     if (!this.garageBike) {
       const dummySim = this.sim ?? new RaceSimulation(buildTrackData(getSeasonEvent(1).track), this.settings, 0.8);
       const player = dummySim.getPlayer() ?? dummySim.riders[0];
       const displayPlayer = { ...player, x: 0, z: 0, yaw: 0, leanAngle: 0, recovering: false, crashing: false };
-      this.garageBike = createBikeRig(displayPlayer, this.textures.contactShadow);
-      syncBikeRig(this.garageBike, displayPlayer, false, false);
+      this.garageBike = createBikeRig(displayPlayer, this.textures.contactShadow, this.bikeAssets ?? undefined);
+      syncBikeRig(this.garageBike, displayPlayer, {
+        isBraking: false,
+        isNight: false,
+        hideRiderForTank: false,
+        forceHighDetail: true,
+        dt: 0.016,
+      });
       this.garageBike.root.position.set(0, 0.06, 0);
       this.sceneBundle.scene.add(this.garageBike.root);
     }
@@ -300,7 +364,12 @@ export class GameEngine {
       crashing: false,
     });
     this.audio.setPausedOrHidden(document.hidden);
-    if (this.spray) this.spray.points.visible = false;
+    this.fx?.reset();
+    this.fx?.setEnabled(false);
+    this.tireMarks?.reset();
+    this.tireMarks?.setEnabled(false);
+    this.lensFlare?.setEnabled(false);
+    this.sceneBundle.setSpeedBlur(0);
     this.syncBodyState();
     this.pushHud(true);
   }
@@ -332,14 +401,26 @@ export class GameEngine {
         ev.aiBaseSkill,
         ev.theme.gripMultiplier ?? 1.0,
       );
-      this.sceneBundle.applyTrackTheme(ev.theme);
-      this.spray?.setThemeColor(Boolean(ev.theme.wetAsphalt));
-      this.spray?.setEnabled(this.quality.getProfile().particles);
+      this.sceneBundle.applyTrackEnvironment(eventId, trackData);
+      const qProfile = this.quality.getProfile();
+      this.fx?.reset();
+      this.fx?.setEnabled(qProfile.particles);
+      this.tireMarks?.reset();
+      this.tireMarks?.setEnabled(qProfile.particles);
+      this.sparkCooldown = 0;
 
       const built = buildTrackScene(trackData, this.textures, ev.theme);
       this.trackGroup = built.group;
       this.startLights = built.startLights;
       this.sceneBundle.scene.add(this.trackGroup);
+      this.lensFlare?.configure(
+        this.sceneBundle.getActivePreset(),
+        this.sceneBundle.getSunDirection(),
+        trackData,
+        this.trackGroup,
+      );
+      this.lensFlare?.setEnabled(qProfile.reflections && this.settings.cameraEffects === 'full');
+      this.sceneBundle.setSpeedBlur(0);
 
       this.racingLineMesh = buildRacingLineMesh(trackData, this.sim.racingLine);
       this.sceneBundle.scene.add(this.racingLineMesh);
@@ -408,6 +489,7 @@ export class GameEngine {
   public updateSettings(next: GameSettings): void {
     const prevCamera = this.settings.cameraMode;
     const prevQuality = this.settings.qualityMode;
+    const prevCameraFx = this.settings.cameraEffects;
     this.settings = { ...next };
     this.sim?.setSettings(this.settings);
     this.audio.setVolumes({
@@ -418,8 +500,25 @@ export class GameEngine {
     if (prevQuality !== this.settings.qualityMode && this.sceneBundle) {
       const q = this.quality.setMode(this.settings.qualityMode);
       this.sceneBundle.applyQuality(q.profile);
-      this.spray?.setEnabled(q.profile.particles && this.visualMode === 'track');
+      this.fx?.setEnabled(q.profile.particles && this.visualMode === 'track');
+      this.tireMarks?.setEnabled(q.profile.particles && this.visualMode === 'track');
+      this.lensFlare?.setEnabled(
+        q.profile.reflections &&
+          this.visualMode === 'track' &&
+          this.settings.cameraEffects === 'full',
+      );
+      if (!q.profile.postProcessing) this.sceneBundle.setSpeedBlur(0);
       document.body.dataset.qualityTier = String(q.profile.tier);
+    } else if (prevCameraFx !== this.settings.cameraEffects && this.sceneBundle) {
+      const qProfile = this.quality.getProfile();
+      this.lensFlare?.setEnabled(
+        qProfile.reflections &&
+          this.visualMode === 'track' &&
+          this.settings.cameraEffects === 'full',
+      );
+      if (this.settings.cameraEffects === 'reduced') {
+        this.sceneBundle.setSpeedBlur(0);
+      }
     }
     this.syncRacingLineVisibility();
     const player = this.sim?.getPlayer();
@@ -488,14 +587,31 @@ export class GameEngine {
       this.screen === 'results' ? 'gameover' : this.screen;
   }
 
-  private syncAllBikeRigs(brakeByRiderId: Map<string, boolean>): void {
+  private syncAllBikeRigs(
+    brakeByRiderId: Map<string, boolean>,
+    dt = GAME_CONFIG.fixedDt,
+    isAccelerating = false,
+  ): void {
     if (!this.sim) return;
     const hidePlayerInTank =
       this.settings.cameraMode === 'tank' && (this.screen === 'playing' || this.screen === 'paused');
+    const isNight = getEnvironmentPreset(this.currentEventId).mood === 'night_floodlit';
+    const camPos = this.sceneBundle?.camera.position;
     for (const rider of this.sim.riders) {
       const rig = this.bikeRigs.get(rider.id);
       if (rig) {
-        syncBikeRig(rig, rider, brakeByRiderId.get(rider.id) ?? false, rider.isPlayer && hidePlayerInTank);
+        const dx = camPos ? camPos.x - rider.x : 0;
+        const dz = camPos ? camPos.z - rider.z : 0;
+        const cameraDistance = Math.hypot(dx, dz);
+        syncBikeRig(rig, rider, {
+          isBraking: brakeByRiderId.get(rider.id) ?? false,
+          isAccelerating: rider.isPlayer && isAccelerating,
+          isNight,
+          cameraDistance,
+          dt,
+          hideRiderForTank: rider.isPlayer && hidePlayerInTank,
+          forceHighDetail: rider.isPlayer,
+        });
       }
     }
   }
@@ -507,9 +623,16 @@ export class GameEngine {
       disposeObject3D(rig.root, this.sharedTextures);
     });
     this.bikeRigs.clear();
+    const isNight = getEnvironmentPreset(this.currentEventId).mood === 'night_floodlit';
     for (const rider of this.sim.riders) {
-      const rig = createBikeRig(rider, this.textures.contactShadow);
-      syncBikeRig(rig, rider, false, false);
+      const rig = createBikeRig(rider, this.textures.contactShadow, this.bikeAssets ?? undefined);
+      syncBikeRig(rig, rider, {
+        isBraking: false,
+        isNight,
+        hideRiderForTank: false,
+        forceHighDetail: rider.isPlayer,
+        dt: 0.016,
+      });
       this.sceneBundle.scene.add(rig.root);
       this.bikeRigs.set(rider.id, rig);
     }
@@ -584,7 +707,12 @@ export class GameEngine {
       const q = this.quality.observeFrame(rawDt, this.sceneBundle.isSoftwareGl);
       if (q.changed) {
         this.sceneBundle.applyQuality(q.profile);
-        this.spray?.setEnabled(q.profile.particles);
+        this.fx?.setEnabled(q.profile.particles);
+        this.tireMarks?.setEnabled(q.profile.particles);
+        this.lensFlare?.setEnabled(
+          q.profile.reflections && this.settings.cameraEffects === 'full',
+        );
+        if (!q.profile.postProcessing) this.sceneBundle.setSpeedBlur(0);
       }
     }
 
@@ -629,7 +757,10 @@ export class GameEngine {
             }
             this.startLights?.setCountdownState(outcome.countdownLit, outcome.showGoLights);
             if (outcome.impactShake > 0) this.cameraCtrl.addShake(outcome.impactShake);
-            this.syncAllBikeRigs(outcome.brakeByRiderId);
+            for (const sp of outcome.sparkEvents) {
+              this.fx?.emitSparks(sp.x, 0.42, sp.z, sp.yaw, sp.count, sp.burstSpeed);
+            }
+            this.syncAllBikeRigs(outcome.brakeByRiderId, GAME_CONFIG.fixedDt, playerInput.throttle);
             if (outcome.finished && this.sim.results) {
               this.input.clearAll();
               this.screen = 'results';
@@ -672,11 +803,40 @@ export class GameEngine {
               crashing: p.crashing,
             });
             const isWet = Boolean(getSeasonEvent(this.currentEventId).theme.wetAsphalt);
-            if ((!p.onTrack || (isWet && speedRatio > 0.3)) && !p.recovering && !p.crashing) {
-              this.spray?.emitRear(p.x, p.z, p.yaw, !p.onTrack ? Math.min(1, speedRatio * 1.4) : speedRatio * 0.55);
+            const activeMove = !p.recovering && !p.crashing;
+            const leanAbs = Math.abs(p.leanAngle);
+            if (activeMove) {
+              if (!p.onTrack && speedRatio > 0.14) {
+                this.fx?.emitDustGravel(p.x, p.z, p.yaw, Math.min(1, speedRatio * 1.4));
+                this.tireMarks?.stampRear(p.x, p.z, p.yaw, true, speedRatio);
+              } else {
+                if (isWet && speedRatio > 0.25) {
+                  this.fx?.emitWetFoam(p.x, p.z, p.yaw, speedRatio * 0.85);
+                }
+                if (playerInput.brake && speedRatio > 0.34) {
+                  const bInt = Math.min(1, (speedRatio - 0.2) * 1.25);
+                  this.fx?.emitBrakeSmoke(p.x, p.z, p.yaw, bInt);
+                  this.tireMarks?.stampRear(p.x, p.z, p.yaw, false, bInt);
+                } else if (leanAbs > 0.66 && speedRatio > 0.56) {
+                  this.tireMarks?.stampRear(p.x, p.z, p.yaw, false, leanAbs);
+                }
+                this.sparkCooldown = Math.max(0, this.sparkCooldown - clampedDt);
+                if (leanAbs > 0.71 && speedRatio > 0.55 && this.sparkCooldown <= 0) {
+                  this.sparkCooldown = 0.055;
+                  const rx = Math.cos(p.yaw);
+                  const rz = -Math.sin(p.yaw);
+                  const side = p.leanAngle > 0 ? 1 : -1;
+                  this.fx?.emitSparks(p.x + rx * side * 0.42, 0.12, p.z + rz * side * 0.42, p.yaw, 2, 2.8);
+                }
+              }
             }
+            const blurAmount = this.quality.getProfile().postProcessing
+              ? computeRadialBlurAmount(speedRatio, p.slipstreamAmount ?? 0, this.settings.cameraEffects)
+              : 0;
+            this.sceneBundle.setSpeedBlur(blurAmount);
           }
-          this.spray?.update(clampedDt);
+          this.fx?.update(clampedDt);
+          this.tireMarks?.update(clampedDt);
           this.pushHud(false);
         }
       }
@@ -685,20 +845,33 @@ export class GameEngine {
       if (player) {
         if (this.screen === 'results') {
           this.cameraCtrl.updateTitleOrbit(this.sceneBundle.camera, player, clampedDt);
+          this.sceneBundle.setSpeedBlur(0);
+          this.lensFlare?.update(clampedDt, this.sceneBundle.camera, this.settings.cameraEffects);
         } else if (this.screen === 'playing') {
           if (this.introActive) {
             const progress = 1 - Math.max(0, this.introTimer) / GAME_CONFIG.grandFinalIntroSeconds;
             this.cameraCtrl.updateGridIntro(this.sceneBundle.camera, player, progress);
+            this.sceneBundle.setSpeedBlur(0);
           } else {
-            this.cameraCtrl.updateRaceChase(this.sceneBundle.camera, player, clampedDt, this.settings.cameraMode);
+            const playerInput = this.input.getState();
+            this.cameraCtrl.updateRaceChase(
+              this.sceneBundle.camera,
+              player,
+              clampedDt,
+              this.settings.cameraMode,
+              this.settings.cameraEffects,
+              playerInput.brake,
+            );
           }
+          this.lensFlare?.update(clampedDt, this.sceneBundle.camera, this.settings.cameraEffects);
         }
         this.sceneBundle.updateSunFollow(player.x, player.z);
       }
     }
 
     if (!this.contextLost) {
-      this.sceneBundle.renderer.render(this.sceneBundle.scene, this.sceneBundle.camera);
+      this.sceneBundle.updateAtmosphere(now * 0.001);
+      this.sceneBundle.renderFrame();
       const info = this.sceneBundle.renderer.info.render;
       document.body.dataset.drawCalls = String(info.calls);
       document.body.dataset.triangles = String(info.triangles);

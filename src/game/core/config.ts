@@ -130,6 +130,10 @@ export const GAME_CONFIG = {
     leanRollFactor: 0.12,
     tankLeanRollFactor: 0.34,
     speedShakeAmount: 0.032,
+    brakeDiveOffset: 0.32,
+    brakePitchDrop: 0.045,
+    maxSpeedBlur: 0.34,
+    blurStartSpeedRatio: 0.56,
   },
 
   // Track geometry & ideal racing line defaults

@@ -25,6 +25,14 @@ import {
   type TrackData,
 } from './types';
 
+export interface SparkEvent {
+  x: number;
+  z: number;
+  yaw: number;
+  count: number;
+  burstSpeed: number;
+}
+
 export interface RaceTickOutcome {
   finished: boolean;
   reason: 'finished' | 'timeout' | null;
@@ -34,6 +42,7 @@ export interface RaceTickOutcome {
   brakeByRiderId: Map<string, boolean>;
   audioEvents: RaceAudioEvent[];
   playerOnKerb: boolean;
+  sparkEvents: SparkEvent[];
 }
 
 export class RaceSimulation {
@@ -136,6 +145,7 @@ export class RaceSimulation {
   public step(dt: number, playerInput: InputState): RaceTickOutcome {
     const brakeByRiderId = new Map<string, boolean>();
     const audioEvents: RaceAudioEvent[] = [];
+    const sparkEvents: SparkEvent[] = [];
     let impactShake = 0;
 
     if (this.noticeTimer > 0) {
@@ -163,6 +173,7 @@ export class RaceSimulation {
           brakeByRiderId,
           audioEvents,
           playerOnKerb: false,
+          sparkEvents,
         };
       }
       if (lit !== this.lastCountdownLit) {
@@ -178,6 +189,7 @@ export class RaceSimulation {
         brakeByRiderId,
         audioEvents,
         playerOnKerb: false,
+        sparkEvents,
       };
     }
 
@@ -211,6 +223,7 @@ export class RaceSimulation {
               brakeByRiderId,
               audioEvents,
               playerOnKerb: false,
+              sparkEvents,
             };
           }
       }
@@ -223,6 +236,7 @@ export class RaceSimulation {
         brakeByRiderId,
         audioEvents,
         playerOnKerb: false,
+        sparkEvents,
       };
     }
 
@@ -236,6 +250,7 @@ export class RaceSimulation {
         brakeByRiderId,
         audioEvents,
         playerOnKerb: false,
+        sparkEvents,
       };
     }
 
@@ -258,6 +273,7 @@ export class RaceSimulation {
         brakeByRiderId,
         audioEvents,
         playerOnKerb: false,
+        sparkEvents,
       };
     }
 
@@ -297,6 +313,7 @@ export class RaceSimulation {
             beginCrashSequence(rider, -rider.signedLateralOffset);
             impactShake = Math.max(impactShake, 0.9);
             audioEvents.push('crash');
+            sparkEvents.push({ x: rider.x, z: rider.z, yaw: rider.yaw, count: 20, burstSpeed: 6.5 });
           } else if (shouldTriggerRecovery(rider, this.track)) {
             triggerSafeRecovery(rider, this.riders, this.track, 'offtrack');
             audioEvents.push('penalty');
@@ -342,6 +359,7 @@ export class RaceSimulation {
             brakeByRiderId,
             audioEvents,
             playerOnKerb: false,
+            sparkEvents,
           };
         }
       }
@@ -359,9 +377,11 @@ export class RaceSimulation {
             beginCrashSequence(player, sideHint);
             impactShake = Math.max(impactShake, 0.95);
             audioEvents.push('crash');
+            sparkEvents.push({ x: player.x, z: player.z, yaw: player.yaw, count: 22, burstSpeed: 6.8 });
           } else {
             impactShake = Math.max(impactShake, Math.min(0.45, ev.intensity * 0.45));
             audioEvents.push('bump');
+            sparkEvents.push({ x: player.x, z: player.z, yaw: player.yaw, count: 10, burstSpeed: 4.5 });
           }
         }
       }
@@ -409,6 +429,7 @@ export class RaceSimulation {
       brakeByRiderId,
       audioEvents,
       playerOnKerb,
+      sparkEvents,
     };
   }
 }

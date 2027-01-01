@@ -1,6 +1,7 @@
 import {
   DEFAULT_SETTINGS,
   type AssistProfileId,
+  type CameraEffectsMode,
   type CameraMode,
   type GameSettings,
   type QualityMode,
@@ -27,6 +28,7 @@ const VALID_PROFILES = new Set<AssistProfileId>(['assisted', 'standard', 'expert
 const VALID_CAMERAS = new Set<CameraMode>(['chase', 'tank']);
 const VALID_TOUCH_SIZES = new Set<TouchButtonSize>(['normal', 'large']);
 const VALID_QUALITY = new Set<QualityMode>(['auto', 'high', 'low']);
+const VALID_CAMERA_EFFECTS = new Set<CameraEffectsMode>(['full', 'reduced']);
 
 function readVolume(
   rawVal: unknown,
@@ -113,6 +115,16 @@ function sanitizeSettings(raw: unknown): { settings: GameSettings; repaired: boo
             return DEFAULT_SETTINGS.qualityMode;
           })();
 
+  const cameraEffects: CameraEffectsMode =
+    obj.cameraEffects === undefined
+      ? DEFAULT_SETTINGS.cameraEffects
+      : typeof obj.cameraEffects === 'string' && VALID_CAMERA_EFFECTS.has(obj.cameraEffects as CameraEffectsMode)
+        ? (obj.cameraEffects as CameraEffectsMode)
+        : (() => {
+            repaired = true;
+            return DEFAULT_SETTINGS.cameraEffects;
+          })();
+
   return {
     settings: {
       assistProfile,
@@ -125,6 +137,7 @@ function sanitizeSettings(raw: unknown): { settings: GameSettings; repaired: boo
       musicVolume,
       sfxVolume,
       qualityMode,
+      cameraEffects,
     },
     repaired,
   };
