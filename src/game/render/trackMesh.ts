@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import type { TrackTheme } from '../../data/seasonTypes';
 import { GAME_CONFIG } from '../core/config';
 import type { TrackData } from '../core/types';
-import { sampleTrackAtS } from '../track/spline';
+import { projectOntoTrack, sampleTrackAtS } from '../track/spline';
 import type { ProceduralTextureSet } from './textures';
 import { buildTrackProps, type StartLightsRef } from './trackProps';
 
@@ -172,22 +173,55 @@ export interface TrackBuildResult {
 export function buildTrackScene(
   track: TrackData,
   textures: ProceduralTextureSet,
+  theme?: TrackTheme,
 ): TrackBuildResult {
   const group = new THREE.Group();
   const hw = track.halfWidth;
   const ro = track.runoffWidth;
+  const cx = (track.bounds.minX + track.bounds.maxX) * 0.5;
+  const cz = (track.bounds.minZ + track.bounds.maxZ) * 0.5;
 
-  // 1. Wide surrounding meadow ground plane (never boxed in a floating rectangle)
-  const groundGeo = new THREE.PlaneGeometry(2400, 2400);
+  // 1. Wide surrounding ground plane centered on this circuit
+  // Events 2 (valley), 3 (mountain), and 7 (coast) get gentle distant visual hills (no physics effect)
+  const hasHills =
+    theme?.style === 'valley' || theme?.style === 'mountain' || theme?.style === 'coast';
+  const groundGeo = new THREE.PlaneGeometry(2400, 2400, hasHills ? 44 : 1, hasHills ? 44 : 1);
   groundGeo.rotateX(-Math.PI / 2);
+  if (hasHills) {
+    const pos = groundGeo.attributes.position as THREE.BufferAttribute;
+    const minClear = hw + ro + 72;
+    const hillAmp = theme?.style === 'mountain' ? 44 : theme?.style === 'coast' ? 24 : 28;
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + cx;
+      const wz = pos.getZ(i) + cz;
+      const proj = projectOntoTrack(track, wx, wz);
+      const distOut = Math.max(0, Math.sqrt(proj.distSq) - minClear);
+      if (distOut <= 0) {
+        pos.setY(i, -0.04);
+        continue;
+      }
+      // On coast, keep far eastern edge sloping gently toward the sea plane
+      if (theme?.style === 'coast' && wx > track.bounds.maxX + 68) {
+        pos.setY(i, -2.6);
+        continue;
+      }
+      const blend = Math.min(1, distOut / 110);
+      const wave =
+        Math.sin(wx * 0.0085 + 0.7) * Math.cos(wz * 0.0072) * 0.65 +
+        Math.sin(wx * 0.017 - wz * 0.013) * 0.35;
+      const h = Math.max(0, wave + 0.55) * hillAmp * blend * blend;
+      pos.setY(i, -0.04 + h);
+    }
+    groundGeo.computeVertexNormals();
+  }
   const groundMat = new THREE.MeshStandardMaterial({
     map: textures.grassColor,
-    color: 0xffffff,
+    color: theme ? new THREE.Color(theme.groundColor).lerp(new THREE.Color(0xffffff), 0.35) : 0xffffff,
     roughness: 0.96,
     metalness: 0.0,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(170, -0.02, -40);
+  ground.position.set(cx, -0.02, cz);
   ground.receiveShadow = true;
   group.add(ground);
 
@@ -195,7 +229,7 @@ export function buildTrackScene(
   const runoffGeo = buildRibbonGeometry(track, -(hw + ro), hw + ro, 0.0, 14);
   const runoffMat = new THREE.MeshStandardMaterial({
     map: textures.gravelColor,
-    color: 0xffffff,
+    color: theme ? new THREE.Color(theme.gravelColor).lerp(new THREE.Color(0xffffff), 0.35) : 0xffffff,
     roughness: 0.94,
     metalness: 0.0,
   });
@@ -203,14 +237,15 @@ export function buildTrackScene(
   runoff.receiveShadow = true;
   group.add(runoff);
 
-  // 3. Main 14m wide dry asphalt ribbon
+  // 3. Main asphalt ribbon (wet glossy sheen on Event 6 Bosque húmedo)
+  const isWet = Boolean(theme?.wetAsphalt);
   const asphaltGeo = buildRibbonGeometry(track, -hw, hw, GAME_CONFIG.track.surfaceY, 18);
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: textures.asphaltColor,
-    roughnessMap: textures.asphaltRoughness,
-    color: 0xffffff,
-    roughness: 0.85,
-    metalness: 0.04,
+    roughnessMap: isWet ? textures.wetAsphaltRoughness : textures.asphaltRoughness,
+    color: isWet ? 0xdbe3e8 : 0xffffff,
+    roughness: isWet ? 0.36 : 0.84,
+    metalness: isWet ? 0.16 : 0.04,
   });
   const asphalt = new THREE.Mesh(asphaltGeo, asphaltMat);
   asphalt.receiveShadow = true;
@@ -221,7 +256,7 @@ export function buildTrackScene(
 
   // 5. Outer concrete/steel safety barriers (both sides of runoff)
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0xbec5cc,
+    color: theme?.style === 'night' ? 0x626b75 : 0xbec5cc,
     roughness: 0.72,
     metalness: 0.18,
   });
@@ -231,9 +266,9 @@ export function buildTrackScene(
   const outerWall = new THREE.Mesh(buildWallGeometry(track, barrierOffset, wallH, -1), wallMat);
   group.add(innerWall, outerWall);
 
-  // Barrier top orange accent rail along both walls for crisp motorsport sightlines
+  // Barrier top accent rail along both walls for crisp motorsport sightlines
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0xff5a36,
+    color: theme?.railAccent ?? '#FF5A36',
     roughness: 0.45,
     metalness: 0.25,
   });
@@ -264,8 +299,8 @@ export function buildTrackScene(
   lineMesh.receiveShadow = true;
   group.add(lineMesh);
 
-  // 7. Props: grid boxes, start gantry with lights, grandstands, garages, chevrons, trees
-  const { group: propsGroup, startLights } = buildTrackProps(track);
+  // 7. Props: grid boxes, start gantry with lights, pit garages, chevrons & themed scenery
+  const { group: propsGroup, startLights } = buildTrackProps(track, textures.buildingFacade, theme);
   group.add(propsGroup);
 
   return { group, startLights };

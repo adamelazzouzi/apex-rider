@@ -29,19 +29,21 @@ function configureTexture(
 export interface ProceduralTextureSet {
   asphaltColor: THREE.CanvasTexture;
   asphaltRoughness: THREE.CanvasTexture;
+  wetAsphaltRoughness: THREE.CanvasTexture;
   kerbColor: THREE.CanvasTexture;
   gravelColor: THREE.CanvasTexture;
   grassColor: THREE.CanvasTexture;
   finishLineColor: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   skyTexture: THREE.CanvasTexture;
+  buildingFacade: THREE.CanvasTexture;
   dispose: () => void;
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
   // 1. Asphalt color (14m wide track across U=0..1, longitudinal along V)
   const [aCanvas, aCtx] = makeCanvas(512, 512);
-  aCtx.fillStyle = '#32383f';
+  aCtx.fillStyle = '#333941';
   aCtx.fillRect(0, 0, 512, 512);
 
   // Subtle asphalt aggregate noise (deterministic pseudo-random, low contrast)
@@ -50,42 +52,65 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  for (let i = 0; i < 6500; i++) {
+  for (let i = 0; i < 8200; i++) {
     const x = rand() * 512;
     const y = rand() * 512;
-    const v = 42 + Math.floor(rand() * 18);
+    const v = 40 + Math.floor(rand() * 22);
     aCtx.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
     aCtx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle darkened racing tire rubber grooves
-  const grooveLeft = aCtx.createLinearGradient(115, 0, 215, 0);
-  grooveLeft.addColorStop(0, 'rgba(15,18,22,0)');
-  grooveLeft.addColorStop(0.5, 'rgba(15,18,22,0.22)');
-  grooveLeft.addColorStop(1, 'rgba(15,18,22,0)');
+  // Subtle lighter/darker longitudinal wear bands
+  for (let i = 0; i < 14; i++) {
+    const x = 44 + rand() * 424;
+    const w = 14 + rand() * 34;
+    const alpha = 0.04 + rand() * 0.05;
+    aCtx.fillStyle = rand() > 0.5 ? `rgba(180,190,200,${alpha})` : `rgba(14,17,22,${alpha})`;
+    aCtx.fillRect(x, 0, w, 512);
+  }
+
+  // Darkened racing tire rubber grooves
+  const grooveLeft = aCtx.createLinearGradient(110, 0, 220, 0);
+  grooveLeft.addColorStop(0, 'rgba(12,15,19,0)');
+  grooveLeft.addColorStop(0.5, 'rgba(12,15,19,0.28)');
+  grooveLeft.addColorStop(1, 'rgba(12,15,19,0)');
   aCtx.fillStyle = grooveLeft;
-  aCtx.fillRect(115, 0, 100, 512);
+  aCtx.fillRect(110, 0, 110, 512);
 
-  const grooveRight = aCtx.createLinearGradient(297, 0, 397, 0);
-  grooveRight.addColorStop(0, 'rgba(15,18,22,0)');
-  grooveRight.addColorStop(0.5, 'rgba(15,18,22,0.22)');
-  grooveRight.addColorStop(1, 'rgba(15,18,22,0)');
+  const grooveRight = aCtx.createLinearGradient(292, 0, 402, 0);
+  grooveRight.addColorStop(0, 'rgba(12,15,19,0)');
+  grooveRight.addColorStop(0.5, 'rgba(12,15,19,0.28)');
+  grooveRight.addColorStop(1, 'rgba(12,15,19,0)');
   aCtx.fillStyle = grooveRight;
-  aCtx.fillRect(297, 0, 100, 512);
+  aCtx.fillRect(292, 0, 110, 512);
 
-  // Crisp track edge white lines
-  aCtx.fillStyle = '#e8ecf0';
-  aCtx.fillRect(14, 0, 12, 512);
-  aCtx.fillRect(486, 0, 12, 512);
+  // Subtle seam & light braking skid marks
+  aCtx.fillStyle = 'rgba(16,18,22,0.26)';
+  aCtx.fillRect(0, 254, 512, 2);
+  for (let i = 0; i < 8; i++) {
+    const sx = 95 + rand() * 320;
+    const sy = rand() * 360;
+    const sh = 60 + rand() * 140;
+    aCtx.fillStyle = `rgba(10,12,16,${0.12 + rand() * 0.14})`;
+    aCtx.fillRect(sx, sy, 3 + rand() * 3, sh);
+  }
+
+  // Crisp track edge white lines + subtle shoulder trim
+  aCtx.fillStyle = 'rgba(20,24,28,0.45)';
+  aCtx.fillRect(0, 0, 14, 512);
+  aCtx.fillRect(498, 0, 14, 512);
+  aCtx.fillStyle = '#edf1f5';
+  aCtx.fillRect(14, 0, 14, 512);
+  aCtx.fillRect(484, 0, 14, 512);
 
   // Subtle dashed center reference line
-  aCtx.fillStyle = 'rgba(232,236,240,0.32)';
-  aCtx.fillRect(253, 40, 6, 150);
-  aCtx.fillRect(253, 296, 6, 150);
+  aCtx.fillStyle = 'rgba(232,236,240,0.34)';
+  aCtx.fillRect(253, 36, 6, 152);
+  aCtx.fillRect(253, 292, 6, 152);
 
   const asphaltColor = configureTexture(aCanvas, maxAnisotropy, true, 1, 1);
 
-  // 2. Asphalt roughness map (linear)
+  // 2. Dry asphalt roughness map (linear)
   const [rCanvas, rCtx] = makeCanvas(256, 256);
   rCtx.fillStyle = '#d4d4d4';
   rCtx.fillRect(0, 0, 256, 256);
@@ -95,6 +120,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     rCtx.fillRect(rand() * 256, rand() * 256, 2, 2);
   }
   const asphaltRoughness = configureTexture(rCanvas, maxAnisotropy, false, 1, 1);
+
+  // 2b. Wet glossy asphalt roughness map (damp racing groove & puddle patches)
+  const [wrCanvas, wrCtx] = makeCanvas(256, 256);
+  wrCtx.fillStyle = '#626262';
+  wrCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 18; i++) {
+    const px = 28 + rand() * 200;
+    const py = rand() * 256;
+    const rx = 18 + rand() * 34;
+    const ry = 28 + rand() * 56;
+    const g = wrCtx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(30,30,30,0.85)');
+    g.addColorStop(1, 'rgba(98,98,98,0)');
+    wrCtx.fillStyle = g;
+    wrCtx.beginPath();
+    wrCtx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+    wrCtx.fill();
+  }
+  const wetAsphaltRoughness = configureTexture(wrCanvas, maxAnisotropy, false, 1, 1);
 
   // 3. Kerb red/white stripes (pianos)
   const [kCanvas, kCtx] = makeCanvas(128, 256);
@@ -164,26 +208,45 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   skyTexture.colorSpace = THREE.SRGBColorSpace;
   skyTexture.needsUpdate = true;
 
+  // 9. Urban building facade texture (sober glass bands + concrete mullions)
+  const [bCanvas, bCtx] = makeCanvas(128, 256);
+  bCtx.fillStyle = '#4c5560';
+  bCtx.fillRect(0, 0, 128, 256);
+  for (let row = 0; row < 12; row++) {
+    const y = 10 + row * 20;
+    for (let col = 0; col < 5; col++) {
+      const x = 10 + col * 23;
+      const lit = rand() > 0.72;
+      bCtx.fillStyle = lit ? '#8aa3b5' : '#2b343e';
+      bCtx.fillRect(x, y, 16, 12);
+    }
+  }
+  const buildingFacade = configureTexture(bCanvas, maxAnisotropy, true, 1, 1);
+
   const list = [
     asphaltColor,
     asphaltRoughness,
+    wetAsphaltRoughness,
     kerbColor,
     gravelColor,
     grassColor,
     finishLineColor,
     contactShadow,
     skyTexture,
+    buildingFacade,
   ];
 
   return {
     asphaltColor,
     asphaltRoughness,
+    wetAsphaltRoughness,
     kerbColor,
     gravelColor,
     grassColor,
     finishLineColor,
     contactShadow,
     skyTexture,
+    buildingFacade,
     dispose: () => list.forEach((t) => t.dispose()),
   };
 }

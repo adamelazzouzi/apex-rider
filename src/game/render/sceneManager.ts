@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { TrackTheme } from '../../data/seasonTypes';
+import type { QualityProfile } from './qualityManager';
 
 export function detectSoftwareWebGL(): boolean {
   const probe = document.createElement('canvas');
@@ -31,6 +33,9 @@ export interface SceneBundle {
   sunLight: THREE.DirectionalLight;
   isSoftwareGl: boolean;
   updateSunFollow: (x: number, z: number) => void;
+  applyTrackTheme: (theme: TrackTheme) => void;
+  applyQuality: (profile: QualityProfile) => void;
+  setStudioLighting: () => void;
   resize: (width: number, height: number) => void;
   dispose: () => void;
 }
@@ -115,6 +120,111 @@ export function createSceneBundle(
   renderer.domElement.addEventListener('webglcontextlost', handleLost);
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
+  const skyMesh = scene.children.find(
+    (c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.SphereGeometry,
+  ) as THREE.Mesh | undefined;
+
+  const paintSkyGradient = (top: string, mid: string, horizon: string): void => {
+    const img = skyTexture.image as HTMLCanvasElement | undefined;
+    if (!img || typeof img.getContext !== 'function') return;
+    const ctx = img.getContext('2d');
+    if (!ctx) return;
+    const grad = ctx.createLinearGradient(0, 0, 0, img.height);
+    grad.addColorStop(0.0, top);
+    grad.addColorStop(0.45, mid);
+    grad.addColorStop(0.76, horizon);
+    grad.addColorStop(1.0, horizon);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, img.width, img.height);
+    skyTexture.needsUpdate = true;
+  };
+
+  let baseFogNear = 180;
+  let baseFogFar = 680;
+  let activeQuality: QualityProfile = {
+    tier: 0,
+    reflections: true,
+    shadows: true,
+    particles: true,
+    drawDistanceScale: 1.0,
+    pixelRatioScale: 1.0,
+  };
+  let isStudioMode = true;
+
+  const syncFogAndCameraFar = (): void => {
+    const scale = isStudioMode ? 1.0 : activeQuality.drawDistanceScale;
+    const near = baseFogNear * (0.65 + 0.35 * scale);
+    const far = baseFogFar * scale;
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.near = near;
+      scene.fog.far = far;
+    }
+    const targetCamFar = isStudioMode ? 220 : Math.max(460, 1200 * scale);
+    if (Math.abs(camera.far - targetCamFar) > 1) {
+      camera.far = targetCamFar;
+      camera.updateProjectionMatrix();
+    }
+  };
+
+  const applyQuality = (profile: QualityProfile): void => {
+    activeQuality = profile;
+    // 1. Reflections
+    scene.environment = profile.reflections ? envTex : null;
+    // 2. Shadows (never enable on software WebGL)
+    const allowShadows = !isSoftwareGl && profile.shadows;
+    renderer.shadowMap.enabled = allowShadows;
+    sunLight.castShadow = allowShadows;
+    // 3. Draw distance
+    syncFogAndCameraFar();
+    // 4. Resolution scaling
+    const baseDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const targetDpr = Math.max(0.75, baseDpr * profile.pixelRatioScale);
+    if (Math.abs(renderer.getPixelRatio() - targetDpr) > 0.02) {
+      renderer.setPixelRatio(targetDpr);
+      renderer.setSize(
+        Math.max(1, container.clientWidth),
+        Math.max(1, container.clientHeight),
+        false,
+      );
+    }
+  };
+
+  const applyTrackTheme = (theme: TrackTheme): void => {
+    isStudioMode = false;
+    if (skyMesh) skyMesh.visible = true;
+    paintSkyGradient(theme.skyTop, theme.skyMid, theme.skyHorizon);
+    scene.background = new THREE.Color(theme.fogColor);
+    baseFogNear = theme.isDuskOrNight ? 130 : 180;
+    baseFogFar = theme.isDuskOrNight ? 520 : 680;
+    scene.fog = new THREE.Fog(theme.fogColor, baseFogNear, baseFogFar);
+    syncFogAndCameraFar();
+    hemi.color.set(theme.ambientSky);
+    hemi.groundColor.set(theme.ambientGround);
+    hemi.intensity = theme.isDuskOrNight ? 0.72 : 0.92;
+    sunLight.color.set(theme.sunColor);
+    sunLight.intensity = theme.sunIntensity;
+    renderer.toneMappingExposure = theme.isDuskOrNight ? 1.18 : 1.08;
+  };
+
+  const setStudioLighting = (): void => {
+    isStudioMode = true;
+    if (skyMesh) skyMesh.visible = false;
+    scene.background = new THREE.Color(0x141920);
+    baseFogNear = 14;
+    baseFogFar = 34;
+    scene.fog = new THREE.Fog(0x141920, 14, 34);
+    syncFogAndCameraFar();
+    hemi.color.set(0xdbe8f5);
+    hemi.groundColor.set(0x283038);
+    hemi.intensity = 1.05;
+    sunLight.color.set(0xfff3e4);
+    sunLight.intensity = 2.0;
+    sunLight.position.set(6, 11, 8);
+    sunLight.target.position.set(0, 0.6, 0);
+    sunLight.target.updateMatrixWorld();
+    renderer.toneMappingExposure = 1.12;
+  };
+
   const updateSunFollow = (x: number, z: number): void => {
     sunLight.position.set(x + 75, 110, z + 65);
     sunLight.target.position.set(x, 0, z);
@@ -149,5 +259,17 @@ export function createSceneBundle(
     }
   };
 
-  return { scene, camera, renderer, sunLight, isSoftwareGl, updateSunFollow, resize, dispose };
+  return {
+    scene,
+    camera,
+    renderer,
+    sunLight,
+    isSoftwareGl,
+    updateSunFollow,
+    applyTrackTheme,
+    applyQuality,
+    setStudioLighting,
+    resize,
+    dispose,
+  };
 }

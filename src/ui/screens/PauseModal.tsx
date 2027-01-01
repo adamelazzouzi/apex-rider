@@ -1,14 +1,25 @@
 import { useState } from 'react';
+import type { CameraMode } from '../../game/core/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { STRINGS } from '../strings';
 
 interface PauseModalProps {
+  cameraMode: CameraMode;
   onResume: () => void;
+  onToggleCamera: () => void;
+  onOpenSettings: () => void;
   onRestart: () => void;
   onExit: () => void;
 }
 
-export function PauseModal({ onResume, onRestart, onExit }: PauseModalProps) {
+export function PauseModal({
+  cameraMode,
+  onResume,
+  onToggleCamera,
+  onOpenSettings,
+  onRestart,
+  onExit,
+}: PauseModalProps) {
   const [confirming, setConfirming] = useState<'restart' | 'exit' | null>(null);
 
   if (confirming === 'restart') {
@@ -43,6 +54,8 @@ export function PauseModal({ onResume, onRestart, onExit }: PauseModalProps) {
     );
   }
 
+  const cameraName = STRINGS.settings.cameras[cameraMode];
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center p-4"
@@ -68,6 +81,22 @@ export function PauseModal({ onResume, onRestart, onExit }: PauseModalProps) {
 
         <button type="button" className="apex-btn apex-btn-primary w-full" onClick={onResume}>
           {STRINGS.pause.resume}
+        </button>
+        <button
+          type="button"
+          data-testid="pause-camera-toggle"
+          className="apex-btn apex-btn-secondary w-full"
+          onClick={onToggleCamera}
+        >
+          {STRINGS.pause.cameraLabel(cameraName)}
+        </button>
+        <button
+          type="button"
+          data-testid="open-settings-pause"
+          className="apex-btn apex-btn-secondary w-full"
+          onClick={onOpenSettings}
+        >
+          {STRINGS.pause.settings}
         </button>
         <button
           type="button"

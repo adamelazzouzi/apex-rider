@@ -6,6 +6,7 @@ export interface CollisionEvent {
   riderA: string;
   riderB: string;
   intensity: number;
+  severe: boolean;
 }
 
 export function resolveRiderCollisions(riders: RiderState[]): CollisionEvent[] {
@@ -16,10 +17,10 @@ export function resolveRiderCollisions(riders: RiderState[]): CollisionEvent[] {
 
   for (let i = 0; i < riders.length; i++) {
     const a = riders[i];
-    if (a.recovering) continue;
+    if (a.recovering || a.crashing) continue;
     for (let j = i + 1; j < riders.length; j++) {
       const b = riders[j];
-      if (b.recovering) continue;
+      if (b.recovering || b.crashing) continue;
 
       const dx = b.x - a.x;
       const dz = b.z - a.z;
@@ -31,30 +32,52 @@ export function resolveRiderCollisions(riders: RiderState[]): CollisionEvent[] {
       const nx = dx / dist;
       const nz = dz / dist;
 
-      // Separate gently so riders never clip or overlap
-      const push = overlap * 0.52;
+      const push = overlap * 0.54;
       a.x -= nx * push;
       a.z -= nz * push;
       b.x += nx * push;
       b.z += nz * push;
 
-      // Mild speed loss & brief flash on contact
-      const relSpeed = Math.abs(a.speed - b.speed);
-      const penalty = Math.min(0.24, cfg.collisionSpeedPenalty * (0.65 + relSpeed / 25));
-      a.speed *= 1 - penalty * 0.7;
-      b.speed *= 1 - penalty * 0.7;
-      a.hitFlashTimer = Math.max(a.hitFlashTimer, 0.12);
-      b.hitFlashTimer = Math.max(b.hitFlashTimer, 0.12);
+      // Relative speed along impact axis determines light scrape vs heavy crash
+      const afx = -Math.sin(a.yaw);
+      const afz = -Math.cos(a.yaw);
+      const bfx = -Math.sin(b.yaw);
+      const bfz = -Math.cos(b.yaw);
+      const relVx = afx * a.speed - bfx * b.speed;
+      const relVz = afz * a.speed - bfz * b.speed;
+      const relSpeed = Math.hypot(relVx, relVz);
+
+      const severe = relSpeed >= cfg.heavyCollisionRelSpeed;
+
+      // Mild contact: slight speed drop + slight yaw deflection
+      const penalty = Math.min(0.22, cfg.collisionSpeedPenalty * (0.6 + relSpeed / 26));
+      a.speed *= 1 - penalty * 0.65;
+      b.speed *= 1 - penalty * 0.65;
+      const deflect = cfg.mildYawDeflection * (0.5 + relSpeed / 30);
+      a.yaw += (a.signedLateralOffset >= b.signedLateralOffset ? -1 : 1) * deflect;
+      b.yaw += (b.signedLateralOffset >= a.signedLateralOffset ? -1 : 1) * deflect;
+      a.hitFlashTimer = Math.max(a.hitFlashTimer, 0.14);
+      b.hitFlashTimer = Math.max(b.hitFlashTimer, 0.14);
 
       events.push({
         riderA: a.id,
         riderB: b.id,
-        intensity: Math.min(1, relSpeed / 20 + 0.25),
+        intensity: Math.min(1, relSpeed / 24 + 0.2),
+        severe,
       });
     }
   }
 
   return events;
+}
+
+export function beginCrashSequence(rider: RiderState, sideHint: number = 1): void {
+  if (rider.crashing || rider.recovering) return;
+  rider.crashing = true;
+  rider.crashTimer = GAME_CONFIG.crashToppleDuration;
+  rider.crashDir = sideHint >= 0 ? 1 : -1;
+  rider.recoveryReason = 'crash';
+  rider.hitFlashTimer = 0.25;
 }
 
 /**
@@ -65,6 +88,7 @@ export function triggerSafeRecovery(
   rider: RiderState,
   allRiders: RiderState[],
   track: TrackData,
+  reason: 'offtrack' | 'crash' = 'offtrack',
 ): void {
   const safeS = wrapS(rider.lastSafeTrackS, track.totalLength);
   const sample = sampleTrackAtS(track, safeS);
@@ -96,12 +120,16 @@ export function triggerSafeRecovery(
   rider.speed = 0;
   rider.steerInput = 0;
   rider.leanAngle = 0;
+  rider.instabilityAmount = 0;
   rider.trackS = safeS;
   rider.signedLateralOffset = chosenLat;
   rider.onTrack = true;
   rider.offTrackWarning = false;
   rider.wrongWay = false;
   rider.stuckTimer = 0;
+  rider.crashing = false;
+  rider.crashTimer = 0;
   rider.recovering = true;
   rider.recoveryTimer = GAME_CONFIG.recoveryDurationSeconds;
+  rider.recoveryReason = reason;
 }

@@ -25,9 +25,9 @@ export const RIVAL_PROFILES: readonly RiderStyleProfile[] = [
     suitColor: '#25313D',
     skillOffset: 0.055,
     preferredLane: -0.18,
-    aggression: 0.45,
+    aggression: 0.42,
     cornerSkill: 1.0,
-    consistency: 0.96,
+    consistency: 0.98,
   },
   {
     id: 'iker-salas',
@@ -39,9 +39,9 @@ export const RIVAL_PROFILES: readonly RiderStyleProfile[] = [
     suitColor: '#1E242B',
     skillOffset: 0.045,
     preferredLane: 0.25,
-    aggression: 0.88,
+    aggression: 0.95,
     cornerSkill: 0.98,
-    consistency: 0.86,
+    consistency: 0.82,
   },
   {
     id: 'mako-ferrer',
@@ -54,7 +54,7 @@ export const RIVAL_PROFILES: readonly RiderStyleProfile[] = [
     skillOffset: 0.05,
     preferredLane: 0.0,
     aggression: 0.55,
-    cornerSkill: 1.06,
+    cornerSkill: 1.12,
     consistency: 0.92,
   },
   {

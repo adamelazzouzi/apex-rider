@@ -138,3 +138,36 @@ body,
   background-color: rgba(242, 184, 75, 0.42);
   border-color: var(--state-warning);
 }
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent-tech);
+  outline-offset: 2px;
+}
+
+.safe-pad {
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-right: max(1rem, env(safe-area-inset-right));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+}
+
+.safe-touch-pad {
+  padding-right: max(1rem, env(safe-area-inset-right));
+  padding-bottom: max(1.1rem, env(safe-area-inset-bottom));
+  padding-left: max(1rem, env(safe-area-inset-left));
+}
+
+@keyframes apex-load-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.apex-loading-bar {
+  animation: apex-load-slide 1.15s ease-in-out infinite;
+}

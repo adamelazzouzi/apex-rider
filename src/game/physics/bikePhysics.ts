@@ -1,12 +1,23 @@
 import { GAME_CONFIG } from '../core/config';
 import type { InputState, RiderState, TrackData } from '../core/types';
 import { projectOntoTrack, tangentToYaw } from '../track/spline';
+import { getSlipstreamAccelBonus, getSlipstreamSpeedBonus } from './slipstream';
 
 function normalizeAngle(rad: number): number {
   let a = rad;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+export interface PhysicsOptions {
+  steeringSensitivity?: number;
+  errorLossMultiplier?: number;
+  surfaceGripMultiplier?: number;
+}
+
+export interface PhysicsTickResult {
+  heavyBarrierImpact: boolean;
 }
 
 export function stepRiderPhysics(
@@ -16,94 +27,167 @@ export function stepRiderPhysics(
   dt: number,
   canMove: boolean,
   speedCap: number = GAME_CONFIG.bike.maxSpeed,
-): void {
+  options: PhysicsOptions = {},
+): PhysicsTickResult {
   const cfg = GAME_CONFIG.bike;
+  const sens = options.steeringSensitivity ?? 1.0;
+  const errMul = options.errorLossMultiplier ?? 1.0;
+  const surfaceGrip = options.surfaceGripMultiplier ?? 1.0;
+
   if (rider.hitFlashTimer > 0) {
     rider.hitFlashTimer = Math.max(0, rider.hitFlashTimer - dt);
   }
 
-  // Handle recovery pause (3s stationary at last safe point, no extra time added)
+  // Crashing topple handled by collisions/recovery timer; slow down bike visibly
+  if (rider.crashing) {
+    rider.speed = Math.max(0, rider.speed - cfg.brakeDecel * 0.8 * dt);
+    rider.instabilityAmount = 0;
+    return { heavyBarrierImpact: false };
+  }
+
+  // 3-second stationary recovery penalty (no extra time added)
   if (rider.recovering) {
     rider.speed = 0;
     rider.steerInput *= Math.exp(-8 * dt);
     rider.leanAngle *= Math.exp(-8 * dt);
+    rider.instabilityAmount = 0;
     rider.recoveryTimer -= dt;
     if (rider.recoveryTimer <= 0) {
       rider.recovering = false;
       rider.recoveryTimer = 0;
+      rider.recoveryReason = null;
       rider.stuckTimer = 0;
     }
-    return;
+    return { heavyBarrierImpact: false };
   }
 
   if (!canMove) {
     rider.speed = 0;
     rider.leanAngle *= Math.exp(-10 * dt);
-    return;
+    rider.instabilityAmount = 0;
+    return { heavyBarrierImpact: false };
   }
 
   // Brake always takes priority over throttle (LEYES.md)
   const wantsBrake = input.brake;
   const wantsThrottle = input.throttle && !wantsBrake;
 
+  const slipAccel = getSlipstreamAccelBonus(rider);
+  const slipSpeed = getSlipstreamSpeedBonus(rider);
+  const effectiveSpeedCap = speedCap + slipSpeed;
+
   // Longitudinal speed integration
   const speedRatio = Math.min(1, rider.speed / cfg.maxSpeed);
   if (wantsBrake) {
-    rider.speed -= cfg.brakeDecel * dt;
+    rider.speed -= cfg.brakeDecel * Math.min(1, 0.85 + 0.15 * surfaceGrip) * dt;
   } else if (wantsThrottle) {
-    const accel = cfg.accelBase * (1 - cfg.accelHighSpeedFactor * speedRatio * speedRatio);
+    const accel =
+      cfg.accelBase * (1 - cfg.accelHighSpeedFactor * speedRatio * speedRatio) + slipAccel;
     rider.speed += accel * dt;
   } else {
     rider.speed -= cfg.coastDecel * dt;
   }
 
-  // Off-track drag & speed limit
+  // Off-track drag scaled by profile error penalty (Expert loses more speed)
   if (!rider.onTrack) {
-    rider.speed -= cfg.offTrackDrag * dt;
+    const offDrag = cfg.offTrackDrag * errMul;
+    rider.speed -= offDrag * dt;
     if (rider.speed > cfg.offTrackMaxSpeed) {
-      rider.speed = Math.max(cfg.offTrackMaxSpeed, rider.speed - cfg.offTrackDrag * 1.4 * dt);
+      rider.speed = Math.max(cfg.offTrackMaxSpeed, rider.speed - offDrag * 1.4 * dt);
     }
   }
 
-  rider.speed = Math.max(cfg.minSpeed, Math.min(speedCap, rider.speed));
-
-  // Progressive steering (not binary snap)
-  const targetSteer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  const rate = targetSteer !== 0 ? cfg.steerBuildRate : cfg.steerReturnRate;
+  // Progressive steering scaled by user sensitivity
+  const rawSteer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const targetSteer = Math.max(-1, Math.min(1, rawSteer * sens));
+  const rate = rawSteer !== 0 ? cfg.steerBuildRate : cfg.steerReturnRate;
   const alpha = 1 - Math.exp(-rate * dt);
   rider.steerInput += (targetSteer - rider.steerInput) * alpha;
-  if (Math.abs(targetSteer) === 0 && Math.abs(rider.steerInput) < 0.005) {
+  if (rawSteer === 0 && Math.abs(rider.steerInput) < 0.005) {
     rider.steerInput = 0;
   }
 
-  // Speed-sensitive turn rate (harder to flick at top speed)
+  // Full-throttle while heavily leaned induces slight instability (rear wobble + mild speed loss)
+  const heavyLean = Math.abs(rider.leanAngle) > cfg.leanThrottleThreshold && rider.speed > 24;
+  if (rider.isPlayer && wantsThrottle && heavyLean) {
+    const excessLean =
+      (Math.abs(rider.leanAngle) - cfg.leanThrottleThreshold) /
+      Math.max(0.05, cfg.maxLeanAngle - cfg.leanThrottleThreshold);
+    rider.instabilityAmount = Math.min(
+      1,
+      rider.instabilityAmount + excessLean * cfg.leanInstabilityRate * errMul * dt,
+    );
+    rider.wobblePhase += dt * 16;
+    rider.speed -= cfg.leanInstabilityDrag * rider.instabilityAmount * errMul * dt;
+  } else {
+    rider.instabilityAmount = Math.max(0, rider.instabilityAmount - dt * 2.8);
+  }
+
+  rider.speed = Math.max(cfg.minSpeed, Math.min(effectiveSpeedCap, rider.speed));
+
+  // Speed-sensitive turn rate
   const speedFactor = Math.min(1, rider.speed / cfg.steerRefSpeed);
   const lowToHigh =
     cfg.lowSpeedTurnRate + (cfg.highSpeedTurnRate - cfg.lowSpeedTurnRate) * speedRatio;
-  const effectiveTurn = rider.speed > cfg.steerMinSpeed ? lowToHigh * speedFactor : 0;
+  const requestedTurn = rider.speed > cfg.steerMinSpeed ? lowToHigh * speedFactor * rider.steerInput : 0;
 
-  // Slightly less crisp turning off-track
-  const gripFactor = rider.onTrack ? 1.0 : 0.72;
-  // Positive steer = turn right = decrease yaw in right-handed XZ
-  rider.yaw = normalizeAngle(rider.yaw - rider.steerInput * effectiveTurn * gripFactor * dt);
+  // Lateral grip check: entering a corner too fast causes understeer (bike runs wide!)
+  // Event 6 wet asphalt lowers grip by 10% (surfaceGrip = 0.9)
+  const gripFactor = (rider.onTrack ? 1.0 : 0.72) * surfaceGrip;
+  const demandedLatAccel = Math.abs(requestedTurn) * rider.speed;
+  const maxGrip = cfg.maxLateralGripAccel * gripFactor;
+  const overspeedRatio = demandedLatAccel > maxGrip ? maxGrip / demandedLatAccel : 1.0;
 
-  // Move along forward vector (-sin(yaw), -cos(yaw))
+  // Subtle wobble steering disturbance when accelerating hard while leaned
+  const wobbleYaw =
+    rider.instabilityAmount > 0.08
+      ? Math.sin(rider.wobblePhase) * cfg.leanInstabilityYawWobble * rider.instabilityAmount
+      : 0;
+
+  const actualTurn = requestedTurn * overspeedRatio * gripFactor;
+  rider.yaw = normalizeAngle(rider.yaw - (actualTurn + wobbleYaw) * dt);
+
+  // Move forward along heading + outward understeer slide when over grip limit
   const fx = -Math.sin(rider.yaw);
   const fz = -Math.cos(rider.yaw);
-  rider.x += fx * rider.speed * dt;
-  rider.z += fz * rider.speed * dt;
+  const rx = Math.cos(rider.yaw);
+  const rz = -Math.sin(rider.yaw);
 
-  // Wheel rotation
+  let driftX = 0;
+  let driftZ = 0;
+  if (overspeedRatio < 1.0) {
+    // Push toward OUTSIDE of turn (-sign of steerInput)
+    const excessAccel = demandedLatAccel - maxGrip;
+    const outSign = -Math.sign(rider.steerInput || 1);
+    const driftSpeed = excessAccel * cfg.understeerDriftStrength;
+    driftX = rx * outSign * driftSpeed;
+    driftZ = rz * outSign * driftSpeed;
+  }
+
+  rider.x += (fx * rider.speed + driftX) * dt;
+  rider.z += (fz * rider.speed + driftZ) * dt;
+
+  // Wheel rotation & smooth lean animation
   rider.wheelAngle += (rider.speed / cfg.wheelRadius) * dt;
-
-  // Lean animation synchronized with turning & speed
-  const desiredLean =
-    rider.steerInput *
+  const leanTarget =
+    Math.max(-1, Math.min(1, rider.steerInput)) *
     cfg.maxLeanAngle *
     Math.min(1, rider.speed / 16.0) *
-    (rider.onTrack ? 1 : 0.72);
-  const leanAlpha = 1 - Math.exp(-cfg.leanResponse * dt);
-  rider.leanAngle += (desiredLean - rider.leanAngle) * leanAlpha;
+    gripFactor;
+  const wobbleLean =
+    rider.instabilityAmount > 0.08
+      ? Math.sin(rider.wobblePhase * 1.3) * 0.08 * rider.instabilityAmount
+      : 0;
+  rider.leanAngle += (leanTarget + wobbleLean - rider.leanAngle) * (1 - Math.exp(-cfg.leanResponse * dt));
+
+  // Smooth aerodynamic tuck posture on straights at high speed
+  const straightFactor = Math.max(0, 1 - Math.abs(rider.leanAngle) / 0.38);
+  const tuckTarget =
+    wantsThrottle && !rider.crashing && !rider.recovering
+      ? Math.max(0, Math.min(1, (speedRatio - 0.35) / 0.55)) * straightFactor
+      : 0;
+  const prevTuck = rider.tuckAmount ?? 0;
+  rider.tuckAmount = prevTuck + (tuckTarget - prevTuck) * (1 - Math.exp(-6.5 * dt));
 
   // Project back onto track to update surface state, barriers, and wrong-way check
   const proj = projectOntoTrack(track, rider.x, rider.z, rider.trackSegmentIndex);
@@ -115,20 +199,18 @@ export function stepRiderPhysics(
   rider.onTrack = absLat <= track.halfWidth + 0.35;
   rider.offTrackWarning = !rider.onTrack;
 
+  const dotForward = fx * proj.sample.tx + fz * proj.sample.tz;
+  rider.wrongWay = dotForward < -0.35;
+
   if (rider.onTrack) {
-    // Update last safe point only when reasonably aligned with forward direction
-    const dotForward = fx * proj.sample.tx + fz * proj.sample.tz;
-    rider.wrongWay = dotForward < -0.35;
-    if (!rider.wrongWay) {
+    if (!rider.wrongWay && absLat <= track.halfWidth - GAME_CONFIG.track.safeCenterMargin) {
       rider.lastSafeTrackS = proj.s;
     }
     rider.stuckTimer = 0;
-  } else {
-    const dotForward = fx * proj.sample.tx + fz * proj.sample.tz;
-    rider.wrongWay = dotForward < -0.35;
   }
 
-  // Soft outer barrier clamp (right at end of runoff)
+  // Outer safety barrier bounce / severe slam detection
+  let heavyBarrierImpact = false;
   const maxAllowedLat = track.halfWidth + track.runoffWidth - 0.6;
   if (absLat > maxAllowedLat) {
     const sign = proj.signedLateralOffset >= 0 ? 1 : -1;
@@ -136,27 +218,32 @@ export function stepRiderPhysics(
     rider.z = proj.sample.z + proj.sample.nz * sign * maxAllowedLat;
     rider.signedLateralOffset = sign * maxAllowedLat;
 
-    // Glance along barrier direction instead of stopping dead
     const wallYaw = tangentToYaw(proj.sample.tx, proj.sample.tz);
-    const angleDiff = normalizeAngle(wallYaw - rider.yaw);
-    rider.yaw = normalizeAngle(rider.yaw + angleDiff * 0.35);
+    const angleDiff = Math.abs(normalizeAngle(wallYaw - rider.yaw));
+    const impactNormalSpeed = rider.speed * Math.sin(Math.min(Math.PI / 2, angleDiff));
 
-    if (rider.speed > cfg.heavyHitSpeedThreshold) {
+    rider.yaw = normalizeAngle(rider.yaw + normalizeAngle(wallYaw - rider.yaw) * 0.35);
+
+    if (rider.isPlayer && (impactNormalSpeed > 15 || rider.speed > cfg.heavyBarrierImpactSpeed)) {
+      heavyBarrierImpact = true;
+    } else if (rider.speed > 12) {
       rider.hitFlashTimer = 0.2;
     }
-    rider.speed *= cfg.barrierBounceSpeedFactor;
+    rider.speed *= Math.max(0.28, cfg.barrierBounceSpeedFactor / Math.sqrt(errMul));
   }
 
-  // Stuck detection (for player only during active race)
+  // Stuck detection (player only)
   if (rider.isPlayer && !rider.onTrack && rider.speed < cfg.stuckSpeedThreshold && wantsThrottle) {
     rider.stuckTimer += dt;
   } else if (rider.isPlayer && rider.speed >= cfg.stuckSpeedThreshold) {
     rider.stuckTimer = Math.max(0, rider.stuckTimer - dt * 2);
   }
+
+  return { heavyBarrierImpact };
 }
 
 export function shouldTriggerRecovery(rider: RiderState, track: TrackData): boolean {
-  if (rider.recovering || !rider.isPlayer || rider.finished) return false;
+  if (rider.recovering || rider.crashing || !rider.isPlayer || rider.finished) return false;
   const cfg = GAME_CONFIG.bike;
   const absLat = Math.abs(rider.signedLateralOffset);
   if (absLat > track.halfWidth + cfg.offTrackMarginForRecovery) return true;

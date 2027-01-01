@@ -17,6 +17,7 @@ export class InputManager {
   };
   private onPausePressed: (() => void) | null = null;
   private onStartPressed: (() => void) | null = null;
+  private onCameraToggle: (() => void) | null = null;
   private attached = false;
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -41,6 +42,11 @@ export class InputManager {
       return;
     }
 
+    if (code === 'KeyC') {
+      this.onCameraToggle?.();
+      return;
+    }
+
     if (code === 'Enter' || code === 'Space') {
       this.onStartPressed?.();
     }
@@ -52,10 +58,15 @@ export class InputManager {
     this.keys.delete(e.code);
   };
 
-  public attach(callbacks: { onPause?: () => void; onStart?: () => void }): void {
+  public attach(callbacks: {
+    onPause?: () => void;
+    onStart?: () => void;
+    onCameraToggle?: () => void;
+  }): void {
     if (this.attached) return;
     this.onPausePressed = callbacks.onPause ?? null;
     this.onStartPressed = callbacks.onStart ?? null;
+    this.onCameraToggle = callbacks.onCameraToggle ?? null;
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     this.attached = true;

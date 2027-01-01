@@ -1,10 +1,64 @@
-export type AppScreen = 'title' | 'playing' | 'paused' | 'results';
+import { GAME_CONFIG } from './config';
+
+export type AppScreen =
+  | 'title'
+  | 'paddock'
+  | 'calendar'
+  | 'briefing'
+  | 'garage'
+  | 'credits'
+  | 'circuit-error'
+  | 'playing'
+  | 'paused'
+  | 'results';
 
 export type RacePhase = 'countdown' | 'racing' | 'finished' | 'dnf';
 
 export type Medal = 'gold' | 'silver' | 'bronze' | 'none';
 
-export type ControlSource = 'keyboard' | 'touch';
+export type AssistProfileId = 'assisted' | 'standard' | 'expert';
+
+export type CameraMode = 'chase' | 'tank';
+
+export type TouchButtonSize = 'normal' | 'large';
+
+export type QualityMode = 'auto' | 'high' | 'low';
+
+export type RaceAudioEvent =
+  | 'countdown_tick'
+  | 'go'
+  | 'lap'
+  | 'last_lap'
+  | 'overtake'
+  | 'penalty'
+  | 'crash'
+  | 'bump'
+  | 'finish';
+
+export type BrakeWarningLevel = 'none' | 'subtle' | 'hard';
+
+export type RacingLineVisibility = 'always' | 'optional' | 'none';
+
+export interface GameSettings {
+  assistProfile: AssistProfileId;
+  steeringSensitivity: number; // 0.6..1.4
+  cameraMode: CameraMode;
+  showRacingLineInStandard: boolean;
+  invertTouchPedals: boolean;
+  touchButtonSize: TouchButtonSize;
+  masterVolume: number; // 0..1
+  musicVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  qualityMode: QualityMode;
+}
+
+export interface AssistProfileConfig {
+  id: AssistProfileId;
+  racingLine: RacingLineVisibility;
+  brakeWarning: 'early' | 'subtle' | 'none';
+  rivalMultiplier: number;
+  errorSpeedLossMultiplier: number;
+}
 
 export interface InputState {
   throttle: boolean;
@@ -22,10 +76,10 @@ export interface RiderStyleProfile {
   helmetColor: string;
   suitColor: string;
   skillOffset: number;
-  preferredLane: number; // -1..1 fraction of usable half-width
-  aggression: number; // 0..1 affects passing/avoidance
-  cornerSkill: number; // multiplier on cornering speed
-  consistency: number; // lower = slightly wider speed wobble
+  preferredLane: number;
+  aggression: number;
+  cornerSkill: number;
+  consistency: number;
 }
 
 export interface RiderState {
@@ -38,41 +92,44 @@ export interface RiderState {
   helmetColor: string;
   suitColor: string;
 
-  // Pose in world space (meters, radians)
   x: number;
   z: number;
-  yaw: number; // 0 = facing -Z (Three.js forward)
-  speed: number; // m/s
-  steerInput: number; // smoothed -1 (left) .. +1 (right)
-  leanAngle: number; // radians, visual roll
-  wheelAngle: number; // accumulated radians
+  yaw: number;
+  speed: number;
+  steerInput: number;
+  leanAngle: number;
+  wheelAngle: number;
+  wobblePhase: number;
+  instabilityAmount: number;
 
-  // Surface / off-track / penalty
   onTrack: boolean;
-  signedLateralOffset: number; // distance from centerline (+ right)
-  trackS: number; // arc length along track [0, totalLength)
+  signedLateralOffset: number;
+  trackS: number;
   trackSegmentIndex: number;
   lastSafeTrackS: number;
   stuckTimer: number;
+  crashing: boolean;
+  crashTimer: number;
+  crashDir: number;
   recovering: boolean;
   recoveryTimer: number;
+  recoveryReason: 'offtrack' | 'crash' | null;
   hitFlashTimer: number;
   wrongWay: boolean;
   offTrackWarning: boolean;
 
-  // Lap & race progression
-  lap: number; // 1-indexed during race
-  nextCheckpoint: number; // 1..checkpointCount-1 then 0 (finish line)
+  lap: number;
+  nextCheckpoint: number;
   checkpointsPassedInLap: number;
-  totalProgress: number; // lapIndex * totalLength + s (used for standings)
+  totalProgress: number;
   lapStartTime: number;
   bestLapTime: number | null;
   finished: boolean;
   finishTime: number | null;
   dnf: boolean;
-  rank: number; // 1..8 live position
+  rank: number;
+  previousRank: number;
 
-  // AI parameters (unused for player)
   aiProfile: RiderStyleProfile | null;
   aiLaneTarget: number;
   aiCurrentLane: number;
@@ -80,6 +137,10 @@ export interface RiderState {
   aiMistakeTimer: number;
   aiMistakeCooldown: number;
   aiPaceWobblePhase: number;
+  aiWideErrorSign?: number;
+  slipstreamAmount?: number;
+  slipstreaming?: boolean;
+  tuckAmount?: number;
 }
 
 export interface RaceResultEntry {
@@ -89,8 +150,8 @@ export interface RaceResultEntry {
   isPlayer: boolean;
   primaryColor: string;
   rank: number;
-  totalTime: number | null; // null if DNF
-  gapSeconds: number | null; // null if winner or DNF
+  totalTime: number | null;
+  gapSeconds: number | null;
   bestLapTime: number | null;
   estimated: boolean;
 }
@@ -109,23 +170,36 @@ export interface RaceResultsSnapshot {
 
 export interface HudSnapshot {
   screen: AppScreen;
+  eventId: number;
   phase: RacePhase;
-  countdownValue: number; // 3, 2, 1, 0 (GO)
+  countdownValue: number;
   showGo: boolean;
+  checkeredActive: boolean;
   position: number;
   totalRiders: number;
   lap: number;
   totalLaps: number;
   raceTime: number;
   speedKmh: number;
+  crashing: boolean;
+  crashFade: number; // 0..1 dark fade during severe crash transition
   recovering: boolean;
   recoveryRemaining: number;
+  recoveryReason: 'offtrack' | 'crash' | null;
   wrongWay: boolean;
   offTrack: boolean;
+  brakeWarning: BrakeWarningLevel;
+  cameraMode: CameraMode;
   noticeText: string | null;
   bestLapTime: number | null;
   lastLapTime: number | null;
   isLastLap: boolean;
+  slipstreaming: boolean;
+  slipstreamAmount: number;
+  introActive: boolean;
+  introProgress: number;
+  eventName: string;
+  fps: number;
   results: RaceResultsSnapshot | null;
 }
 
@@ -146,12 +220,12 @@ export interface TrackDefinition {
 export interface TrackSample {
   x: number;
   z: number;
-  tx: number; // unit tangent X
-  tz: number; // unit tangent Z
-  nx: number; // unit right normal X
-  nz: number; // unit right normal Z
-  s: number; // cumulative arc length from start line
-  curvature: number; // signed rad/m (+ right turn, - left turn)
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  s: number;
+  curvature: number;
 }
 
 export interface TrackData {
@@ -162,6 +236,32 @@ export interface TrackData {
   runoffWidth: number;
   samples: TrackSample[];
   totalLength: number;
-  checkpointS: number[]; // length == checkpointCount; index 0 is start/finish line
+  checkpointS: number[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+}
+
+export interface RacingLinePoint {
+  x: number;
+  z: number;
+  s: number;
+  lateralOffset: number;
+  targetSpeed: number;
+  brakeIntensity: number; // 0 = throttle, 0..0.5 = lift/caution, 0.5..1 = braking zone
+}
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  assistProfile: 'standard',
+  steeringSensitivity: 1.0,
+  cameraMode: 'chase',
+  showRacingLineInStandard: true,
+  invertTouchPedals: false,
+  touchButtonSize: 'normal',
+  masterVolume: 0.8,
+  musicVolume: 0.45,
+  sfxVolume: 0.85,
+  qualityMode: 'auto',
+};
+
+export function getActiveAssistConfig(profileId: AssistProfileId): AssistProfileConfig {
+  return GAME_CONFIG.assistProfiles[profileId];
 }

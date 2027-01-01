@@ -2,12 +2,14 @@ import { STRINGS } from '../strings';
 
 interface WebGLFallbackProps {
   onRetry: () => void;
+  contextLost?: boolean;
 }
 
-export function WebGLFallback({ onRetry }: WebGLFallbackProps) {
+export function WebGLFallback({ onRetry, contextLost = false }: WebGLFallbackProps) {
+  const copy = contextLost ? STRINGS.contextLost : STRINGS.webglError;
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-8 text-center"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-8 text-center safe-pad"
       style={{ backgroundColor: 'var(--bg-main)' }}
       role="alert"
     >
@@ -20,13 +22,13 @@ export function WebGLFallback({ onRetry }: WebGLFallbackProps) {
         }}
       >
         <h1 className="font-display text-3xl font-bold uppercase tracking-wide m-0 mb-3">
-          {STRINGS.webglError.title}
+          {copy.title}
         </h1>
         <p className="text-sm leading-relaxed m-0 mb-6" style={{ color: 'var(--text-secondary)' }}>
-          {STRINGS.webglError.body}
+          {copy.body}
         </p>
         <button type="button" className="apex-btn apex-btn-primary" onClick={onRetry}>
-          {STRINGS.webglError.retry}
+          {copy.retry}
         </button>
       </div>
     </div>
